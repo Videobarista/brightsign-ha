@@ -339,7 +339,9 @@ async def test_network_only_player(hass: HomeAssistant) -> None:
         presence.assert_awaited_with("90:ac:3f:00:00:66")
         reachable.assert_not_awaited()
 
-        device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, unique)})
+        device = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, unique), entry.entry_id
+        )
         assert device is not None
         assert device.configuration_url is None  # no web page to open
 
