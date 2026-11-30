@@ -8,11 +8,12 @@ from time import monotonic
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util.ssl import get_default_no_verify_context
 
 from .api import (
     BrightSignAuthError,
@@ -21,15 +22,21 @@ from .api import (
     BrightSignConnectionError,
     BrightSignNotSupported,
     LwsData,
+    ProbeResult,
     find_key,
     info_value,
     parse_edid,
+    password_candidates,
 )
 from .const import (
     CONF_ADOPTED_NAME,
+    CONF_FINGERPRINT,
     CONF_HAS_LEGACY,
     CONF_HAS_LWS,
     CONF_HOSTNAME,
+    CONF_MAC,
+    CONF_NETWORK_ONLY,
+    CONF_REST_SCHEME,
     CONF_SERIAL,
     DOMAIN,
     REDETECT_EVERY,
@@ -115,6 +122,8 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
         self.has_rest = has_rest
         self.has_lws = has_lws
         self.has_legacy = has_legacy
+        # Added while it offered nothing to read: only its presence on the network is known
+        self.network_only = bool(entry.data.get(CONF_NETWORK_ONLY))
         self._polls = 0
         self._cycle = 0
         self._unit_name: str | None = None
@@ -171,10 +180,17 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
             except (BrightSignConnectionError, BrightSignNotSupported) as err:
                 _LOGGER.debug("Info page poll of %s failed: %s", self.client.host, err)
         if not data.online:
-            data.online = await self.client.async_reachable()
+            if self.network_only:
+                mac = self.config_entry.data.get(CONF_MAC)
+                data.online = await self.client.async_presence(mac) is not None
+            else:
+                data.online = await self.client.async_reachable()
         self._cycle += 1
         if data.online and self._cycle % REDETECT_EVERY == 0:
-            await self._async_redetect()
+            if self.network_only:
+                await self._async_redetect_network_only()
+            else:
+                await self._async_redetect()
         if not self._async_check_identity(data):
             return BrightSignData(other_player=data.reported_serial)
         self._async_adopt_player_name(data)
@@ -239,6 +255,46 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
             _LOGGER.debug("New interfaces on %s: %s; reloading", self.client.host, list(found))
             self.hass.config_entries.async_update_entry(entry, data={**entry.data, **found})
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async def _async_redetect_network_only(self) -> None:
+        """A player that offered nothing may have got a web server: pick it up."""
+        entry = self.config_entry
+        password = str(entry.data.get(CONF_PASSWORD) or "")
+        result = await self._async_probe(password)
+        if result.auth_failed:
+            for candidate in password_candidates(
+                [], (entry.data.get(CONF_SERIAL), result.serial, *result.certificate_serials)
+            ):
+                retry = await self._async_probe(candidate)
+                if retry.reachable and not retry.auth_failed:
+                    result, password = retry, candidate
+                    break
+        if not (result.rest_scheme or result.lws or result.legacy or result.auth_failed):
+            return  # still nothing to read
+        if result.auth_failed:
+            _LOGGER.info("%s now offers its web server and asks for a DWS password", entry.title)
+            entry.async_start_reauth(self.hass)
+            return
+        _LOGGER.info("%s now offers information on the network; reloading", entry.title)
+        self.hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_PASSWORD: password,
+                CONF_REST_SCHEME: result.rest_scheme,
+                CONF_FINGERPRINT: result.fingerprint,
+                CONF_HAS_LWS: result.lws,
+                CONF_HAS_LEGACY: result.legacy,
+                CONF_SERIAL: result.serial or entry.data.get(CONF_SERIAL),
+                CONF_NETWORK_ONLY: False,
+            },
+        )
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async def _async_probe(self, password: str) -> ProbeResult:
+        """First-contact probe of the player with the given DWS password."""
+        client = self.client.probe_client(password, get_default_no_verify_context())
+        return await client.async_probe()
 
     async def _async_update_rest_extras(self, data: BrightSignData) -> None:
         """Slow-changing REST data: video modes, connected display, storage."""

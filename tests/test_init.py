@@ -17,6 +17,8 @@ from custom_components.brightsign.const import (
     CONF_HAS_LEGACY,
     CONF_HAS_LWS,
     CONF_HOSTNAME,
+    CONF_MAC,
+    CONF_NETWORK_ONLY,
     CONF_REST_SCHEME,
     CONF_SERIAL,
     DOMAIN,
@@ -25,7 +27,7 @@ from custom_components.brightsign.diagnostics import async_get_config_entry_diag
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 CLIENT = "custom_components.brightsign.api.BrightSignClient"
 # The camera platform needs Home Assistant's HTTP server; it is left out here.
@@ -98,6 +100,8 @@ async def test_basic_player_and_sync_role(hass: HomeAssistant) -> None:
         assert hass.states.get(online).state == "on"
         host_name = _entity_id(hass, "sensor", "ABCD12345678_host_name")
         assert hass.states.get(host_name).state == "Wall-leader"
+        source = _entity_id(hass, "sensor", "ABCD12345678_data_source")
+        assert hass.states.get(source).state == "basic"
         assert _entity_id(hass, "sensor", "ABCD12345678_sync_role") is None
 
         runtime = entry.runtime_data
@@ -288,6 +292,56 @@ async def test_script_status_entities(
         assert "secret" not in diagnostics
         assert "Wall-leader" not in diagnostics
         assert "secret" not in caplog.text
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_network_only_player(hass: HomeAssistant) -> None:
+    """A player that offers nothing: online, address, host name, and why there is no more."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="90:ac:3f:00:00:66",
+        title="Lobby-single",
+        minor_version=2,
+        data={
+            CONF_HOST: "10.0.0.66",
+            CONF_PASSWORD: "",
+            CONF_REST_SCHEME: None,
+            CONF_HAS_LWS: False,
+            CONF_HAS_LEGACY: False,
+            CONF_MAC: "90:ac:3f:00:00:66",
+            CONF_HOSTNAME: "Lobby-single",
+            CONF_NETWORK_ONLY: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    presence = AsyncMock(return_value="90:ac:3f:00:00:66")
+    reachable = AsyncMock(return_value=False)
+    with (
+        patch(f"{CLIENT}.async_presence", presence),
+        patch(f"{CLIENT}.async_reachable", reachable),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+
+        unique = "90:ac:3f:00:00:66"
+        assert hass.states.get(_entity_id(hass, "binary_sensor", f"{unique}_online")).state == "on"
+        assert hass.states.get(_entity_id(hass, "sensor", f"{unique}_ip_address")).state == (
+            "10.0.0.66"
+        )
+        assert hass.states.get(_entity_id(hass, "sensor", f"{unique}_host_name")).state == (
+            "Lobby-single"
+        )
+        assert hass.states.get(_entity_id(hass, "sensor", f"{unique}_data_source")).state == "none"
+        assert _entity_id(hass, "sensor", f"{unique}_unit_name") is None
+        presence.assert_awaited_with("90:ac:3f:00:00:66")
+        reachable.assert_not_awaited()
+
+        device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, unique)})
+        assert device is not None
+        assert device.configuration_url is None  # no web page to open
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

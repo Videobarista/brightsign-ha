@@ -37,8 +37,9 @@ def build_device_info(coordinator: BrightSignCoordinator) -> DeviceInfo:
         or identity.get("serialNumber")
         or legacy.get("serial")
         or entry.data.get(CONF_SERIAL),
-        configuration_url=f"http://{entry.data[CONF_HOST]}/",
     )
+    if not coordinator.network_only:  # a network-only player has no web page to open
+        device["configuration_url"] = f"http://{entry.data[CONF_HOST]}/"
     if mac := entry.data.get(CONF_MAC):
         device["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
     return device

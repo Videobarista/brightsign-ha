@@ -36,7 +36,7 @@ The integration detects this per player:
 | **UDP messages** from the presentation | Presentation sends UDP to Home Assistant | *UDP message* event entity, *Last UDP message* sensor, `brightsign_udp_message` event |
 | **Sync traffic** (passive) | Player is part of a sync group | Sync role (leader/follower), sync group, PTP domain, sync conflict; on the leader also sync running, sync item, item started, last item duration |
 | **Script status** (registry) | Player with the REST API runs a script that publishes its status in the registry | Playback (state, volume, mute, video file), loops, master link, master conflict, network mode and script details — see [Script status](#script-status) |
-| **Network** | Always | Online, IP address, serial number, host name |
+| **Network** | Always, also when the player offers nothing else | Online, IP address, serial number, host name, data source |
 
 Every player also gets a device with its model, OS version and serial number.
 
@@ -88,6 +88,14 @@ the presentation, the Info page or the HTTPS certificate). You are only asked fo
 when that does not work. Leave it empty to add the player with the basic entities. You can add
 or change the password later with **⋮ → Reconfigure** on the player (an empty password keeps
 the current one). If a stored password stops working, Home Assistant asks for the new one.
+
+**Players that offer nothing**: a player whose local DWS is off and whose presentation has no
+web server (BrightSignOS 9 turns the DWS off by default) gives Home Assistant nothing to read.
+When it is on the same network as Home Assistant, it can still be added: Home Assistant explains
+why there is no more and adds it with its network details only (online, IP address, host name).
+Its *Data source* sensor then reads *None: the player offers no information on the network*.
+Every 5 minutes the integration looks again; as soon as the player offers a web server, the
+rest is picked up by itself (Home Assistant asks for the DWS password when it needs one).
 
 ## Sync groups
 
@@ -200,6 +208,10 @@ BrightAuthor:connected presentation that works with Home Assistant.
 
 ## Troubleshooting
 
+- **Data source**: the *Data source* sensor of a player shows where its information comes
+  from: the DWS REST API, the DWS Info page, the presentation web server, *Basic* (the player
+  asks for a DWS password; add it with **⋮ → Reconfigure**) or *None* (the player offers no
+  information on the network; switch on its local DWS).
 - **A player is not found**: look for MAC addresses starting with `90:AC:3F` in
   **Settings → System → Network → DHCP Browser**, or power-cycle the player, then add it by
   IP address.
@@ -238,6 +250,8 @@ BrightAuthor:connected presentation that works with Home Assistant.
 - **Network scan**: only when you open **Add integration**, only in Home Assistant's own private
   IPv4 networks (at most 1024 addresses). Each address gets one TCP connection attempt on port
   80 that is closed right away; players are recognized by their MAC address in the ARP table.
+- **Presence check**: for a player that offers nothing, each poll knocks once on its ports 80,
+  443 and 8080 (closed right away, nothing is sent) and looks it up in the ARP table.
 - **Registry**: BrightSign only offers the registry as a whole. For the script status the
   integration reads it once a minute and keeps only the known keys of the script status
   section; the rest of the dump (it can hold credentials such as access tokens) is dropped

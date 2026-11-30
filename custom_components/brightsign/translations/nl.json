@@ -16,6 +16,10 @@
         "title": "BrightSign-speler gevonden",
         "description": "{name} ({host}) toevoegen?"
       },
+      "network_only": {
+        "title": "Speler geeft geen informatie",
+        "description": "{name} ({host}) staat op het netwerk, maar geeft geen informatie: de lokale webserver (DWS) staat uit en de presentatie heeft geen webserver.\n\nJe kunt hem toch toevoegen. Home Assistant laat dan zien of hij online is, zijn IP-adres en hostnaam, en een sensor *Gegevensbron* die zegt dat de speler geen informatie geeft. Zodra de speler een webserver aanbiedt, wordt de rest binnen een paar minuten vanzelf opgepikt (als hij een DWS-wachtwoord heeft, wordt daarom gevraagd)."
+      },
       "reconfigure": {
         "title": "BrightSign-speler opnieuw configureren",
         "description": "Wijzig het adres of het DWS-wachtwoord. Laat het wachtwoord leeg om het huidige te houden (of, als er geen is, het serienummer te proberen).",
@@ -35,6 +39,13 @@
           "password": "DWS-wachtwoord (optioneel)"
         }
       },
+      "web_server": {
+        "title": "Webserver gevonden",
+        "description": "{name} ({host}) biedt nu zijn webserver aan en vraagt om een DWS-wachtwoord. Vul het in om alle informatie van de speler te zien, of laat het leeg om alleen de netwerkgegevens te houden. De gebruiker is altijd \"admin\".",
+        "data": {
+          "password": "DWS-wachtwoord (optioneel)"
+        }
+      },
       "password": {
         "title": "DWS-wachtwoord",
         "description": "{name} ({host}) vraagt om een DWS-wachtwoord, en het serienummer (het fabriekswachtwoord) werkt niet. Vul het wachtwoord in, of laat het leeg om de speler zonder DWS toe te voegen (basis-entiteiten). Het wachtwoord kun je later toevoegen met Opnieuw configureren.",
@@ -47,7 +58,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Kan de speler niet bereiken. Controleer het IP-adres en of de speler aan staat.",
+      "cannot_connect": "Er antwoordt niets op dit adres. Controleer het IP-adres en of de speler aan staat.",
       "invalid_auth": "De speler weigerde dit DWS-wachtwoord. Verbeter het, of laat het veld leeg om de speler met de basis-entiteiten toe te voegen."
     },
     "abort": {
@@ -128,6 +139,16 @@
       },
       "ip_address": {
         "name": "IP-adres"
+      },
+      "data_source": {
+        "name": "Gegevensbron",
+        "state": {
+          "rest_api": "DWS REST API",
+          "info_page": "DWS-infopagina",
+          "presentation": "Webserver van de presentatie",
+          "basic": "Basis: voeg het DWS-wachtwoord toe met Opnieuw configureren",
+          "none": "Geen: de speler geeft geen informatie op het netwerk"
+        }
       },
       "connected_display": {
         "name": "Aangesloten scherm"

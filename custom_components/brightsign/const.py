@@ -15,6 +15,8 @@ CONF_FINGERPRINT = "fingerprint"
 CONF_HAS_LEGACY = "has_legacy"
 CONF_HOSTNAME = "hostname"  # DHCP host name (network name)
 CONF_ADOPTED_NAME = "adopted_name"  # name the integration gave the entry (not the user)
+# The player answered on the network but offered nothing to read (no web server at all)
+CONF_NETWORK_ONLY = "network_only"
 
 DEFAULT_PASSWORD = ""
 DWS_USERNAME = "admin"

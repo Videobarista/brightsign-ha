@@ -11,11 +11,13 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.brightsign.api import ProbeResult
 from custom_components.brightsign.config_flow import serial_from_hostname
 from custom_components.brightsign.const import (
+    CONF_ADOPTED_NAME,
     CONF_FINGERPRINT,
     CONF_HAS_LEGACY,
     CONF_HAS_LWS,
     CONF_HOSTNAME,
     CONF_MAC,
+    CONF_NETWORK_ONLY,
     CONF_REST_SCHEME,
     CONF_SERIAL,
     CONF_SNAPSHOT_INTERVAL,
@@ -31,6 +33,7 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 PROBE = "custom_components.brightsign.config_flow.BrightSignClient.async_probe"
+PRESENCE = "custom_components.brightsign.config_flow.BrightSignClient.async_presence"
 SCAN = "custom_components.brightsign.config_flow.BrightSignConfigFlow._async_scan"
 SETUP = "custom_components.brightsign.async_setup_entry"
 
@@ -61,6 +64,13 @@ def OFFLINE() -> ProbeResult:
 @pytest.fixture(autouse=True)
 def mock_setup_entry():
     with patch(SETUP, AsyncMock(return_value=True)) as mock:
+        yield mock
+
+
+@pytest.fixture(autouse=True)
+def no_player_present():
+    """By default nothing answers at an unreachable address; tests patch it again."""
+    with patch(PRESENCE, AsyncMock(return_value=None)) as mock:
         yield mock
 
 
@@ -255,6 +265,40 @@ async def test_user_without_players_found_can_type_address(hass: HomeAssistant) 
     assert result["data"][CONF_MAC] is None
 
 
+async def test_user_player_without_web_server_added_with_network_details(
+    hass: HomeAssistant,
+) -> None:
+    """A BrightSign that answers on the network but offers nothing can still be added."""
+    result = await _start_user(hass)
+    with (
+        patch(PROBE, AsyncMock(return_value=OFFLINE())),
+        patch(PRESENCE, AsyncMock(return_value="90:AC:3F:00:00:73")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "10.0.0.73"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "network_only"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "BrightSign player"
+    assert result["data"][CONF_NETWORK_ONLY] is True
+    assert result["data"][CONF_REST_SCHEME] is None
+    assert result["data"][CONF_HAS_LWS] is False
+    assert result["data"][CONF_MAC] == "90:ac:3f:00:00:73"
+    assert result["result"].unique_id == "90:ac:3f:00:00:73"
+
+
+async def test_user_nothing_at_address_is_an_error(hass: HomeAssistant) -> None:
+    result = await _start_user(hass)
+    with patch(PROBE, AsyncMock(return_value=OFFLINE())):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "10.0.0.74"}
+        )
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
 # ----- discovery --------------------------------------------------------------
 
 
@@ -326,6 +370,45 @@ async def test_dhcp_player_offline_when_discovered(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "XAE3TEST0001"
+
+
+async def test_dhcp_player_without_web_server(hass: HomeAssistant) -> None:
+    """Named after its host name, added with its network details only."""
+    info = DhcpServiceInfo(ip="10.0.0.66", hostname="Lobby-single", macaddress="90ac3f000066")
+    with (
+        patch(PROBE, AsyncMock(return_value=OFFLINE())),
+        patch(PRESENCE, AsyncMock(return_value="90:ac:3f:00:00:66")),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_DHCP}, data=info
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "network_only"
+    assert result["description_placeholders"] == {"name": "Lobby-single", "host": "10.0.0.66"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Lobby-single"
+    assert result["data"][CONF_ADOPTED_NAME] == "Lobby-single"  # the player's name replaces it
+    assert result["data"][CONF_NETWORK_ONLY] is True
+    assert result["data"][CONF_HOSTNAME] == "Lobby-single"
+    assert result["result"].unique_id == "90:ac:3f:00:00:66"
+
+
+async def test_dhcp_player_offline_shows_its_host_name(hass: HomeAssistant) -> None:
+    """Not the IP address twice when nothing else is known."""
+    info = DhcpServiceInfo(ip="10.0.0.67", hostname="Lobby-single", macaddress="90ac3f000067")
+    with patch(PROBE, AsyncMock(return_value=OFFLINE())):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_DHCP}, data=info
+        )
+    assert result["step_id"] == "discovery_confirm"
+    assert result["description_placeholders"] == {"name": "Lobby-single", "host": "10.0.0.67"}
+    with (
+        patch(PROBE, AsyncMock(return_value=OFFLINE())),
+        patch(PRESENCE, AsyncMock(return_value="90:ac:3f:00:00:67")),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "network_only"
 
 
 async def test_dhcp_unknown_player_uses_serial_from_hostname(hass: HomeAssistant) -> None:
@@ -454,6 +537,30 @@ async def test_reauth(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_PASSWORD] == "new"
+
+
+async def test_web_server_of_network_only_player(hass: HomeAssistant) -> None:
+    """A player added without anything to read asks for its password once it has a web server."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="90:ac:3f:00:00:66",
+        title="Lobby-single",
+        data={CONF_HOST: "10.0.0.66", CONF_PASSWORD: "", CONF_NETWORK_ONLY: True},
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "web_server"
+    assert result["description_placeholders"] == {"name": "Lobby-single", "host": "10.0.0.66"}
+    with patch(PROBE, AsyncMock(return_value=REST_OK())):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "Secret!123"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "Secret!123"
+    assert entry.data[CONF_REST_SCHEME] == "https"
+    assert entry.data[CONF_SERIAL] == "XAE3TEST0001"
+    assert entry.data[CONF_NETWORK_ONLY] is False
 
 
 async def test_reconfigure_adds_password(hass: HomeAssistant) -> None:

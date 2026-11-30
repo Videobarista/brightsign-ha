@@ -3,6 +3,9 @@
 The DWS password is only asked for when it is needed: the integration first tries the
 player without a password and then with its serial number (the factory default password,
 from the DHCP host name, the presentation, the Info page or the HTTPS certificate).
+
+A player that is on the network but offers nothing to read (no web server at all) can be
+added with its network details only; the coordinator picks up a web server later.
 """
 
 from __future__ import annotations
@@ -37,13 +40,22 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.util.ssl import get_default_no_verify_context
 
-from .api import BrightSignClient, ProbeResult, async_scan_for_players, sanitize_text, scan_targets
+from .api import (
+    BrightSignClient,
+    ProbeResult,
+    async_scan_for_players,
+    password_candidates,
+    sanitize_text,
+    scan_targets,
+)
 from .const import (
+    CONF_ADOPTED_NAME,
     CONF_FINGERPRINT,
     CONF_HAS_LEGACY,
     CONF_HAS_LWS,
     CONF_HOSTNAME,
     CONF_MAC,
+    CONF_NETWORK_ONLY,
     CONF_REST_SCHEME,
     CONF_SERIAL,
     CONF_SNAPSHOT_INTERVAL,
@@ -134,12 +146,21 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _candidates(self, result: ProbeResult, hint: str | None, extra: list[str]) -> list[str]:
         """Passwords to try: the stored one (reconfigure), then the serial number."""
-        candidates: list[str] = [password for password in extra if password]
-        for serial in (hint, self._serial, result.serial, *result.certificate_serials):
-            for candidate in (serial.upper(), serial) if serial else ():
-                if candidate not in candidates:
-                    candidates.append(candidate)
-        return candidates[:5]
+        return password_candidates(
+            extra, (hint, self._serial, result.serial, *result.certificate_serials)
+        )
+
+    async def _async_present(self) -> bool:
+        """True when a BrightSign player answers at the address without offering anything."""
+        client = BrightSignClient(
+            async_get_clientsession(self.hass, verify_ssl=False), self._host or ""
+        )
+        mac = await client.async_presence(self._mac)
+        if mac is None:
+            return False
+        self._mac = format_mac(mac)
+        _LOGGER.debug("%s is on the network but offers no web server", self._host)
+        return True
 
     async def _async_auto(
         self, host: str, hint: str | None = None, extra: list[str] | None = None
@@ -164,7 +185,9 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
         result.legacy = False
         return result
 
-    def _entry_data(self, host: str, password: str, result: ProbeResult) -> dict[str, Any]:
+    def _entry_data(
+        self, host: str, password: str, result: ProbeResult, network_only: bool = False
+    ) -> dict[str, Any]:
         return {
             CONF_HOST: host,
             CONF_PASSWORD: password,
@@ -175,10 +198,11 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_SERIAL: result.serial or self._serial,
             CONF_MAC: self._mac,
             CONF_HOSTNAME: self._hostname,
+            CONF_NETWORK_ONLY: network_only,
         }
 
     def _title(self, host: str, result: ProbeResult) -> str:
-        """Player name, else model/serial; never the IP address."""
+        """Player name, else model/serial, else its network name; never the IP address."""
         if result.name or self._name:
             return result.name or self._name or "BrightSign player"
         serial = result.serial or self._serial
@@ -186,10 +210,15 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
             return f"BrightSign {result.model} {serial}"
         if result.model or serial:
             return f"BrightSign {result.model or serial}"
-        return "BrightSign player"
+        return self._network_name() or "BrightSign player"
+
+    def _network_name(self) -> str | None:
+        """A host name of its own (not the default brightsign-<serial>)."""
+        hostname = self._hostname or ""
+        return hostname if hostname and not hostname.lower().startswith("brightsign-") else None
 
     async def _async_create(
-        self, host: str, password: str, result: ProbeResult
+        self, host: str, password: str, result: ProbeResult, network_only: bool = False
     ) -> ConfigFlowResult:
         """Create the entry; the serial number is the unique ID when it is known."""
         if result.serial:
@@ -200,9 +229,11 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._serial or self._mac or host, raise_on_progress=False
             )
             self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-        return self.async_create_entry(
-            title=self._title(host, result), data=self._entry_data(host, password, result)
-        )
+        title = self._title(host, result)
+        data = self._entry_data(host, password, result, network_only)
+        if title == self._network_name():
+            data[CONF_ADOPTED_NAME] = title  # the player's own name later replaces it
+        return self.async_create_entry(title=title, data=data)
 
     async def _async_validate(
         self,
@@ -232,7 +263,7 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
         result = self._probe or ProbeResult()
         if self._name or result.name or result.serial or self._serial or result.model:
             return self._title(self._host or "", result)
-        return self._host or "BrightSign"
+        return self._hostname or self._host or "BrightSign"
 
     # ----- manual ----------------------------------------------------------
 
@@ -248,6 +279,8 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
             self._host = host
             result = await self._async_auto(host)
             self._probe = result
+            if not result.reachable and await self._async_present():
+                return await self.async_step_network_only()
             if not result.reachable:
                 errors["base"] = "cannot_connect"
             elif result.auth_failed:
@@ -344,6 +377,8 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
         self.context["title_placeholders"] = {"name": self._display_name()}
         if self._probe.reachable and self._probe.auth_failed:
             return await self.async_step_password()
+        if not self._probe.reachable and await self._async_present():
+            return await self.async_step_network_only()
         return await self.async_step_discovery_confirm()
 
     async def async_step_discovery_confirm(
@@ -361,11 +396,30 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_password()
             if result.reachable:
                 return await self._async_create(host, self._password, result)
+            if await self._async_present():
+                return await self.async_step_network_only()
             errors["base"] = "cannot_connect"
         return self.async_show_form(
             step_id="discovery_confirm",
             description_placeholders={"name": self._display_name(), "host": host},
             errors=errors,
+        )
+
+    async def async_step_network_only(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The player is on the network but offers nothing to read: add it anyway?"""
+        host = self._host or ""
+        if user_input is not None:
+            if entry := self._async_known_entry(self._mac, self._serial):
+                await self.async_set_unique_id(entry.unique_id, raise_on_progress=False)
+                self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+            return await self._async_create(
+                host, DEFAULT_PASSWORD, ProbeResult(reachable=True), network_only=True
+            )
+        return self.async_show_form(
+            step_id="network_only",
+            description_placeholders={"name": self._display_name(), "host": host},
         )
 
     # ----- reconfigure -----------------------------------------------------
@@ -398,6 +452,7 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_HAS_LEGACY: result.legacy,
                         CONF_FINGERPRINT: result.fingerprint,
                         CONF_SERIAL: result.serial or entry.data.get(CONF_SERIAL),
+                        CONF_NETWORK_ONLY: False,
                     },
                 )
         return self.async_show_form(
@@ -417,13 +472,30 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
     # ----- reauth ----------------------------------------------------------
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """The stored DWS password was rejected or the HTTPS certificate changed."""
+        """The stored DWS password was rejected or the HTTPS certificate changed.
+
+        For a player that offered nothing when it was added, it means its web server has
+        appeared and asks for a password.
+        """
+        if entry_data.get(CONF_NETWORK_ONLY):
+            return await self.async_step_web_server()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask for a new DWS password."""
+        return await self._async_reauth_password("reauth_confirm", user_input)
+
+    async def async_step_web_server(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """A player added with its network details only now offers its web server."""
+        return await self._async_reauth_password("web_server", user_input)
+
+    async def _async_reauth_password(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -441,12 +513,14 @@ class BrightSignConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_HAS_LWS: result.lws,
                         CONF_HAS_LEGACY: result.legacy,
                         CONF_FINGERPRINT: result.fingerprint,
+                        CONF_SERIAL: result.serial or entry.data.get(CONF_SERIAL),
+                        CONF_NETWORK_ONLY: False,
                     },
                 )
         return self.async_show_form(
-            step_id="reauth_confirm",
+            step_id=step_id,
             data_schema=PASSWORD_SCHEMA,
-            description_placeholders={"host": entry.data[CONF_HOST]},
+            description_placeholders={"name": entry.title, "host": entry.data[CONF_HOST]},
             errors=errors,
         )
 

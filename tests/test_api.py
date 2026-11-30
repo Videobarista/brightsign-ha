@@ -17,9 +17,12 @@ from custom_components.brightsign.api import (
     is_brightsign_mac,
     parse_arp_table,
     parse_script_status,
+    password_candidates,
     scan_targets,
 )
 from custom_components.brightsign.sync import player_time
+
+API = "custom_components.brightsign.api"
 
 ARP = """IP address       HW type     Flags       HW address            Mask     Device
 10.0.0.5         0x1         0x2         90:ac:3f:12:34:56     *        eth0
@@ -294,3 +297,49 @@ async def test_script_status_reads_the_registry_once() -> None:
     rest.assert_called_once_with("GET", "/api/v1/registry/")
     assert status is not None
     assert "secret" not in repr(status)
+
+
+def _connect(error: type[Exception]):
+    """Fake open_connection that fails the same way on every port."""
+
+    async def _fake(host: str, port: int):
+        raise error
+
+    return _fake
+
+
+async def test_presence_of_a_player_without_open_ports() -> None:
+    """Closed ports answer with a reset: the player is there."""
+    client = BrightSignClient(MagicMock(), "10.0.0.5")
+    with (
+        patch(f"{API}.asyncio.open_connection", _connect(ConnectionRefusedError)),
+        patch(f"{API}._read_arp_table", return_value=""),
+    ):
+        assert await client.async_presence("90:AC:3F:12:34:56") == "90:ac:3f:12:34:56"
+        # Without an expected MAC address only a BrightSign in the ARP table counts
+        assert await client.async_presence() is None
+
+
+async def test_presence_from_the_arp_table_when_ports_are_silent() -> None:
+    """A player that drops the knocks still answered ARP."""
+    with (
+        patch(f"{API}.asyncio.open_connection", _connect(TimeoutError)),
+        patch(f"{API}._read_arp_table", return_value=ARP),
+    ):
+        player = BrightSignClient(MagicMock(), "10.0.0.5")
+        assert await player.async_presence() == "90:ac:3f:12:34:56"
+        assert await player.async_presence("90:ac:3f:12:34:56") == "90:ac:3f:12:34:56"
+        assert await player.async_presence("90:ac:3f:00:00:99") is None  # another device
+        other = BrightSignClient(MagicMock(), "10.0.0.6")
+        assert await other.async_presence() is None  # not a BrightSign
+        gone = BrightSignClient(MagicMock(), "10.0.0.7")
+        assert await gone.async_presence("90:ac:3f:00:00:07") is None  # incomplete entry
+
+
+def test_password_candidates() -> None:
+    assert password_candidates(["stored", ""], [None, "abc123def456", "ABC123DEF456"]) == [
+        "stored",
+        "ABC123DEF456",
+        "abc123def456",
+    ]
+    assert len(password_candidates([], [f"serial{i}" for i in range(9)])) == 5

@@ -92,3 +92,16 @@ On a player with the REST API whose script publishes its status in the registry:
 | Start a second leader | Master conflict turns on on the followers (attribute: the second leader), and after 30 s *Sync conflict* on the leaders plus a repair message |
 | Player without script status | No script entities |
 
+## 6. Player that offers nothing
+
+A player with the local DWS off and a presentation without a web server, on the same network as
+Home Assistant:
+
+| Check | Expected |
+| --- | --- |
+| Discovery or **Add integration** with its IP address | The form *Player offers no information* (not an error), named after its host name |
+| Add it | Online, IP address, Host name, and Data source *None: the player offers no information on the network* |
+| Switch the player off | Online turns off within a minute |
+| Switch on its local DWS | Within 5 minutes the player is picked up: with the default password (its serial number) by itself, otherwise Home Assistant asks for the DWS password |
+| Type an address where nothing answers | *Nothing answers at this address* |
+

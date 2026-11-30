@@ -53,6 +53,8 @@ async def async_get_config_entry_diagnostics(
             "capabilities": {
                 "rest": runtime.coordinator.has_rest,
                 "local_web_server": runtime.coordinator.has_lws,
+                "info_page": runtime.coordinator.has_legacy,
+                "network_only": runtime.coordinator.network_only,
             },
             "data": asdict(data) if data else None,
             "sync": {

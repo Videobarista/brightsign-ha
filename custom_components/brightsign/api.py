@@ -881,6 +881,14 @@ class BrightSignClient:
 
     # ----- Reachability / probe ----------------------------------------------
 
+    def probe_client(
+        self, password: str, no_verify_context: ssl.SSLContext | None
+    ) -> BrightSignClient:
+        """A fresh client for a first-contact probe of this player (no pinned certificate)."""
+        return BrightSignClient(
+            self._session, self.host, password, no_verify_context=no_verify_context
+        )
+
     async def async_reachable(self) -> bool:
         """True when any of the player's TCP service ports answers (checked in parallel)."""
 
@@ -893,8 +901,37 @@ class BrightSignClient:
             writer.close()
             return True
 
-        results = await asyncio.gather(*(_check(port) for port in (80, 443, LWS_PORT)))
+        results = await asyncio.gather(*(_check(port) for port in SERVICE_PORTS))
         return any(results)
+
+    async def async_presence(self, mac: str | None = None) -> str | None:
+        """MAC address of the BrightSign player at this address while it is on the network.
+
+        Also works for a player without any open port: a closed port answers with a reset
+        ("connection refused"), and the ARP table shows whether the player answered at the
+        network level at all. Without an expected MAC address only a BrightSign MAC address
+        in the ARP table counts. None: nothing answers.
+        """
+
+        async def _knock(port: int) -> bool:
+            try:
+                async with asyncio.timeout(2):
+                    _reader, writer = await asyncio.open_connection(self.host, port)
+            except ConnectionRefusedError:
+                return True  # closed port: the player itself answered
+            except (OSError, TimeoutError):
+                return False
+            writer.close()
+            return True
+
+        answered = any(await asyncio.gather(*(_knock(port) for port in SERVICE_PORTS)))
+        expected = mac.lower() if mac else None
+        if answered and expected:
+            return expected
+        found = parse_arp_table(await asyncio.to_thread(_read_arp_table)).get(self.host)
+        if expected:
+            return expected if found == expected else None
+        return found if is_brightsign_mac(found) else None
 
     async def async_probe(self) -> ProbeResult:
         """Detect which local interfaces the player offers (first contact, no pin yet)."""
@@ -978,12 +1015,25 @@ class BrightSignClient:
 # ---------------------------------------------------------------------------
 
 BRIGHTSIGN_OUIS = ("90:ac:3f",)  # IEEE OUI of BrightSign LLC
+SERVICE_PORTS = (80, 443, LWS_PORT)  # DWS (http, https) and the presentation web server
 MAX_SCAN_HOSTS = 1024
 SCAN_CONCURRENCY = 128
 SCAN_TIMEOUT = 0.8
 ARP_TABLE = "/proc/net/arp"
 _ARP_COMPLETE = 0x2
 _MAC_ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+
+
+def password_candidates(
+    stored: Iterable[str | None], serials: Iterable[str | None], limit: int = 5
+) -> list[str]:
+    """Passwords to try: stored ones first, then serial numbers (the factory default)."""
+    candidates: list[str] = [password for password in stored if password]
+    for serial in serials:
+        for candidate in (serial.upper(), serial) if serial else ():
+            if candidate not in candidates:
+                candidates.append(candidate)
+    return candidates[:limit]
 
 
 def is_brightsign_mac(mac: str | None) -> bool:

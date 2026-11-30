@@ -97,6 +97,8 @@ async def test_all_traffic_goes_to_the_player() -> None:
                 await call
         await client.async_fetch_fingerprint()
         await client.async_fetch_certificate()
+        with patch("custom_components.brightsign.api._read_arp_table", return_value=""):
+            await client.async_presence("90:ac:3f:00:00:01")
 
     datagrams: list[tuple[str, int]] = []
 

@@ -6,11 +6,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.brightsign.api import BrightSignConnectionError, LwsData
+from custom_components.brightsign.api import BrightSignConnectionError, LwsData, ProbeResult
 from custom_components.brightsign.const import (
     CONF_ADOPTED_NAME,
     CONF_HAS_LWS,
     CONF_HOSTNAME,
+    CONF_MAC,
+    CONF_NETWORK_ONLY,
+    CONF_REST_SCHEME,
     CONF_SERIAL,
     DOMAIN,
     REDETECT_EVERY,
@@ -172,3 +175,84 @@ async def test_script_status_read_at_most_once_a_minute(hass: HomeAssistant) -> 
         clock[0] += 200
         await coordinator._async_update_data()
         assert client.async_get_script_status.call_count == 2
+
+
+MAC = "90:ac:3f:00:00:66"
+
+
+def _network_only(hass: HomeAssistant, probe: ProbeResult) -> tuple[MockConfigEntry, MagicMock]:
+    """A network-only entry and a client whose later probes return the given result."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        title="Lobby-single",
+        data={
+            CONF_HOST: "10.0.0.66",
+            CONF_MAC: MAC,
+            CONF_HOSTNAME: "Lobby-single",
+            CONF_ADOPTED_NAME: "Lobby-single",
+            CONF_NETWORK_ONLY: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    client = _client("unused")
+    client.host = "10.0.0.66"
+    client.async_presence = AsyncMock(return_value=MAC)
+    probe_client = MagicMock()
+    probe_client.async_probe = AsyncMock(return_value=probe)
+    client.probe_client = MagicMock(return_value=probe_client)
+    return entry, client
+
+
+async def test_network_only_player_online_by_presence(hass: HomeAssistant) -> None:
+    entry, client = _network_only(hass, ProbeResult(reachable=False))
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=False, has_lws=False)
+    assert coordinator.network_only
+    assert (await coordinator._async_update_data()).online
+    client.async_presence.assert_awaited_with(MAC)
+    client.async_reachable.assert_not_awaited()
+    client.async_presence = AsyncMock(return_value=None)
+    assert not (await coordinator._async_update_data()).online
+
+
+async def test_network_only_player_picks_up_its_web_server(hass: HomeAssistant) -> None:
+    entry, client = _network_only(
+        hass,
+        ProbeResult(
+            reachable=True, rest_scheme="https", serial="DDDD44444444", fingerprint="ab" * 32
+        ),
+    )
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=False, has_lws=False)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        for _ in range(REDETECT_EVERY):
+            await coordinator._async_update_data()
+    assert entry.data[CONF_NETWORK_ONLY] is False
+    assert entry.data[CONF_REST_SCHEME] == "https"
+    assert entry.data[CONF_SERIAL] == "DDDD44444444"
+    reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_network_only_player_asks_for_its_password(hass: HomeAssistant) -> None:
+    entry, client = _network_only(
+        hass, ProbeResult(reachable=True, rest_scheme="https", auth_failed=True)
+    )
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=False, has_lws=False)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        for _ in range(REDETECT_EVERY):
+            await coordinator._async_update_data()
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["step_id"] for flow in flows] == ["web_server"]
+    assert entry.data[CONF_NETWORK_ONLY] is True  # until the password is entered
+    reload.assert_not_called()
+
+
+async def test_network_only_player_without_web_server_stays(hass: HomeAssistant) -> None:
+    entry, client = _network_only(hass, ProbeResult(reachable=False, legacy=None))
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=False, has_lws=False)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        for _ in range(REDETECT_EVERY):
+            await coordinator._async_update_data()
+    assert entry.data[CONF_NETWORK_ONLY] is True
+    reload.assert_not_called()
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)

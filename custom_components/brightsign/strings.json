@@ -16,6 +16,10 @@
         "title": "BrightSign player found",
         "description": "Add {name} ({host})?"
       },
+      "network_only": {
+        "title": "Player offers no information",
+        "description": "{name} ({host}) is on the network, but offers no information: its local web server (DWS) is off and its presentation has no web server.\n\nYou can add it anyway. Home Assistant then shows whether it is online, its IP address and host name, and a *Data source* sensor that says the player offers no information. As soon as the player offers a web server, the rest is picked up automatically within a few minutes (you are asked for the DWS password when it needs one)."
+      },
       "reconfigure": {
         "title": "Reconfigure BrightSign player",
         "description": "Change the address, or the DWS password. Leave the password empty to keep the current one (or, when there is none, to try the serial number).",
@@ -35,6 +39,13 @@
           "password": "DWS password (optional)"
         }
       },
+      "web_server": {
+        "title": "Web server found",
+        "description": "{name} ({host}) now offers its web server and asks for a DWS password. Enter it to see all information of the player, or leave it empty to keep only its network details. The user is always \"admin\".",
+        "data": {
+          "password": "DWS password (optional)"
+        }
+      },
       "password": {
         "title": "DWS password",
         "description": "{name} ({host}) asks for a DWS password, and its serial number (the factory default password) was not accepted. Enter the password, or leave it empty to add the player without the DWS (basic entities). You can add the password later with Reconfigure.",
@@ -47,7 +58,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Could not reach the player. Check the IP address and that the player is on.",
+      "cannot_connect": "Nothing answers at this address. Check the IP address and that the player is on.",
       "invalid_auth": "The player rejected this DWS password. Correct it, or leave the field empty to add the player with basic entities."
     },
     "abort": {
@@ -128,6 +139,16 @@
       },
       "ip_address": {
         "name": "IP address"
+      },
+      "data_source": {
+        "name": "Data source",
+        "state": {
+          "rest_api": "DWS REST API",
+          "info_page": "DWS Info page",
+          "presentation": "Presentation web server",
+          "basic": "Basic: add the DWS password with Reconfigure",
+          "none": "None: the player offers no information on the network"
+        }
       },
       "connected_display": {
         "name": "Connected display"

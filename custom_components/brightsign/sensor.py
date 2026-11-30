@@ -182,7 +182,11 @@ async def async_setup_entry(
         entities += [BrightSignSensor(coordinator, d) for d in LEGACY_SENSORS]
     if coordinator.has_lws:
         entities += [BrightSignSensor(coordinator, d) for d in LWS_SENSORS]
-    entities += [SerialNumberSensor(coordinator), IpAddressSensor(coordinator)]
+    entities += [
+        SerialNumberSensor(coordinator),
+        IpAddressSensor(coordinator),
+        DataSourceSensor(coordinator),
+    ]
     if coordinator.has_rest or coordinator.has_lws or coordinator.has_legacy:
         entities.append(UnitNameSensor(coordinator))
     if entry.data.get(CONF_HOSTNAME):
@@ -372,6 +376,31 @@ class IpAddressSensor(BrightSignEntity, SensorEntity):
     @property
     def native_value(self) -> str:
         return self.coordinator.config_entry.data[CONF_HOST]
+
+
+class DataSourceSensor(BrightSignEntity, SensorEntity):
+    """Where the information about this player comes from; "none" says it offers nothing."""
+
+    _attr_translation_key = "data_source"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["rest_api", "info_page", "presentation", "basic", "none"]
+
+    def __init__(self, coordinator: BrightSignCoordinator) -> None:
+        super().__init__(coordinator, "data_source")
+
+    @property
+    def native_value(self) -> str:
+        coordinator = self.coordinator
+        if coordinator.has_rest:
+            return "rest_api"
+        if coordinator.has_legacy:
+            return "info_page"
+        if coordinator.has_lws:
+            return "presentation"
+        if coordinator.network_only:
+            return "none"
+        return "basic"
 
 
 class UnitNameSensor(BrightSignEntity, SensorEntity):
