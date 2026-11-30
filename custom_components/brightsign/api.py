@@ -128,6 +128,66 @@ def is_local_address(host: str) -> bool:
     )
 
 
+# Registry section where player scripts keep their status, and the only keys taken from it
+SCRIPT_SECTION = "indyvideo"
+SCRIPT_KEYS = frozenset(
+    {
+        "role",
+        "player",
+        "group",
+        "script",
+        "video_file",
+        "ip",
+        "net_mode",
+        "state",
+        "volume",
+        "muted",
+        "loops",
+        "last_command",
+        "master_link",
+        "master_ip",
+        "master_conflict",
+        "master_ip2",
+    }
+)
+
+
+def parse_script_status(dump: Any) -> dict[str, str] | None:
+    """The script status section of a full registry dump; None when the player has none.
+
+    Only the known keys of that one section are copied. Everything else in the dump (other
+    sections can hold credentials such as access tokens) is ignored and never kept.
+    """
+    sections = unwrap(dump)
+    if isinstance(sections, dict) and isinstance(sections.get("value"), dict):
+        sections = sections["value"]
+    if not isinstance(sections, dict):
+        return None
+    section = next(
+        (
+            value
+            for name, value in sections.items()
+            if isinstance(name, str) and name.lower() == SCRIPT_SECTION
+        ),
+        None,
+    )
+    if not isinstance(section, dict):
+        return None
+    values = {
+        name.lower(): value
+        for name, value in list(section.items())[:MAX_ITEMS]
+        if isinstance(name, str)
+    }
+    status: dict[str, str] = {}
+    for key in SCRIPT_KEYS:
+        value = values.get(key)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            text = sanitize_text(str(value), 64)
+            if text:
+                status[key] = text
+    return status
+
+
 _SERIAL_LIKE = re.compile(r"(?=[A-Z0-9]*[0-9])[A-Z0-9]{8,16}")  # serials contain digits
 
 
@@ -750,6 +810,15 @@ class BrightSignClient:
         """SHA-256 fingerprint of the player's HTTPS certificate (for pinning)."""
         der = await self.async_fetch_certificate()
         return hashlib.sha256(der).hexdigest() if der else None
+
+    async def async_get_script_status(self) -> dict[str, str] | None:
+        """Status a player script keeps in the registry (section "indyvideo").
+
+        BrightSign only offers the registry as a whole (or one key per request). The whole
+        dump is read once and only the script section is kept: the rest, which can contain
+        credentials, is dropped right away and is never logged or stored.
+        """
+        return parse_script_status(await self._rest("GET", "/api/v1/registry/"))
 
     async def async_get_unit_name(self) -> str | None:
         """Unit name set on the player (registry networking/un), if any."""

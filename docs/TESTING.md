@@ -79,3 +79,16 @@ the log shows which sources it receives: `Receiving BrightSign sync traffic from
 | Sync role | Leader on the leader, Follower on followers (PTP), Leader on the master of Ethernet sync scripts |
 | Sync group / PTP domain | The same domain on all players of one group |
 | Two leaders in one group (test by starting a second leader) | After 30 s *Sync conflict* on, and a repair message listing both |
+
+## 5. Script status
+
+On a player with the REST API whose script publishes its status in the registry:
+
+| Check | Expected |
+| --- | --- |
+| Entities | Playback, Loops, Network mode, Last command and the diagnostic script details appear within a minute; Master link and Master conflict only on followers |
+| Loops | Increases about once per status interval (default 5 minutes) |
+| Unplug the leader's network cable | Master link on the followers turns off; a leader with heartbeat turns to Sync role None within a minute |
+| Start a second leader | Master conflict turns on on the followers (attribute: the second leader), and after 30 s *Sync conflict* on the leaders plus a repair message |
+| Player without script status | No script entities |
+

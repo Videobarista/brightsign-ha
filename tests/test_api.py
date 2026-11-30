@@ -16,6 +16,7 @@ from custom_components.brightsign.api import (
     async_scan_for_players,
     is_brightsign_mac,
     parse_arp_table,
+    parse_script_status,
     scan_targets,
 )
 from custom_components.brightsign.sync import player_time
@@ -243,3 +244,53 @@ async def test_video_mode_uses_documented_body() -> None:
     with patch.object(client, "_rest", rest):
         await client.async_set_video_mode("1920x1080x60p")
     assert rest.call_args.args[2] == {"modeName": "1920x1080x60p"}
+
+
+# A registry dump as BrightSign returns it; other sections can hold credentials.
+REGISTRY_DUMP = {
+    "data": {
+        "result": {
+            "success": True,
+            "value": {
+                "networking": {"un": "Lobby", "access_token": "secret-access-token"},
+                "bsn": {"refresh_token": "secret-refresh-token"},
+                "Indyvideo": {
+                    "role": "client",
+                    "group": "Wall",
+                    "script": "client v2026-11-23",
+                    "loops": "42",
+                    "master_link": "ok",
+                    "master_conflict": "no",
+                    "unknown_key": "dropped",
+                    "muted": True,
+                    "player": "x" * 500,
+                },
+            },
+        }
+    }
+}
+
+
+def test_script_status_keeps_only_the_script_section() -> None:
+    status = parse_script_status(REGISTRY_DUMP)
+    assert status is not None
+    assert status["role"] == "client"
+    assert status["loops"] == "42"
+    assert "unknown_key" not in status
+    assert "muted" not in status  # not a string value
+    assert len(status["player"]) == 64
+    assert "secret" not in repr(status)
+    assert "access_token" not in status
+    assert parse_script_status({"data": {"result": {"value": {"networking": {}}}}}) is None
+    assert parse_script_status("not a dump") is None
+    assert parse_script_status({"value": {"indyvideo": "not a section"}}) is None
+
+
+async def test_script_status_reads_the_registry_once() -> None:
+    client = BrightSignClient(MagicMock(), "10.0.0.5", rest_scheme="https")
+    rest = AsyncMock(return_value=REGISTRY_DUMP["data"]["result"])
+    with patch.object(client, "_rest", rest):
+        status = await client.async_get_script_status()
+    rest.assert_called_once_with("GET", "/api/v1/registry/")
+    assert status is not None
+    assert "secret" not in repr(status)

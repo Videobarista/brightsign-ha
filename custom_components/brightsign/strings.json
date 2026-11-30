@@ -74,6 +74,17 @@
             "name": "Other leaders"
           }
         }
+      },
+      "script_master_link": {
+        "name": "Master link"
+      },
+      "script_master_conflict": {
+        "name": "Master conflict",
+        "state_attributes": {
+          "second_master": {
+            "name": "Second master"
+          }
+        }
       }
     },
     "button": {
@@ -149,6 +160,43 @@
       },
       "host_name": {
         "name": "Host name"
+      },
+      "script_loops": {
+        "name": "Loops"
+      },
+      "script_net_mode": {
+        "name": "Network mode",
+        "state": {
+          "dhcp": "DHCP",
+          "dhcp_fallback": "No DHCP (fallback address)",
+          "static": "Static"
+        }
+      },
+      "script_role": {
+        "name": "Script role",
+        "state": {
+          "master": "Master",
+          "client": "Client",
+          "standalone": "Standalone"
+        }
+      },
+      "script_group": {
+        "name": "Script group"
+      },
+      "script_player": {
+        "name": "Script player name"
+      },
+      "script_version": {
+        "name": "Script version"
+      },
+      "script_ip": {
+        "name": "Script IP address"
+      },
+      "script_master_ip": {
+        "name": "Master IP address"
+      },
+      "script_last_command": {
+        "name": "Last command"
       }
     },
     "switch": {
@@ -181,6 +229,11 @@
             }
           }
         }
+      }
+    },
+    "media_player": {
+      "script_playback": {
+        "name": "Playback"
       }
     }
   },

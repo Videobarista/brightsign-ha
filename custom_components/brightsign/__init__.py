@@ -8,7 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -54,6 +54,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.CAMERA,
     Platform.EVENT,
+    Platform.MEDIA_PLAYER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -189,6 +190,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: BrightSignConfigEntry) -
     udp_sync = await async_acquire_udp_sync_listener(hass)
     monitor = async_get_monitor(hass, listener, ptp, udp_sync)
     entry.async_on_unload(monitor.async_register(entry.data[CONF_HOST], entry.title))
+
+    @callback
+    def _async_share_script_status() -> None:
+        """Give the sync monitor the script roles and conflicts this player reports."""
+        data = coordinator.data
+        monitor.async_set_script_status(
+            entry.data[CONF_HOST], data.script if data is not None and data.online else {}
+        )
+
+    _async_share_script_status()
+    entry.async_on_unload(coordinator.async_add_listener(_async_share_script_status))
 
     lws = coordinator.data.lws if coordinator.data else None
     udp_port = entry.options.get(CONF_UDP_PORT) or (

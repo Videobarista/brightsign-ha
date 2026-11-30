@@ -32,6 +32,7 @@ def _client(serial: str) -> MagicMock:
     client.async_get_storage = AsyncMock(return_value={})
     client.async_get_unit_name = AsyncMock(return_value="Wall-leader")
     client.async_get_lws = AsyncMock(side_effect=BrightSignConnectionError("closed"))
+    client.async_get_script_status = AsyncMock(return_value=None)
     client.async_reachable = AsyncMock(return_value=True)
     return client
 
@@ -141,3 +142,33 @@ async def test_adopted_name_follows_the_player(hass: HomeAssistant) -> None:
     hass.config_entries.async_update_entry(entry, title="Lobby screen")  # renamed by the user
     await coordinator._async_update_data()
     assert entry.title == "Lobby screen"
+
+
+async def test_script_status_read_at_most_once_a_minute(hass: HomeAssistant) -> None:
+    entry = _entry(hass)
+    client = _client("AAAA11111111")
+    client.async_get_script_status = AsyncMock(return_value={"role": "master", "loops": "3"})
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=True, has_lws=False)
+    clock = [1000.0]
+    with patch("custom_components.brightsign.coordinator.monotonic", side_effect=lambda: clock[0]):
+        data = await coordinator._async_update_data()
+        assert data.script == {"role": "master", "loops": "3"}
+        clock[0] += 30
+        data = await coordinator._async_update_data()
+        assert client.async_get_script_status.call_count == 1
+        assert data.script["loops"] == "3"  # the last values stay
+        clock[0] += 31
+        await coordinator._async_update_data()
+        assert client.async_get_script_status.call_count == 2
+
+        # Players without the section are asked only every 5 minutes
+        client.async_get_script_status = AsyncMock(return_value=None)
+        clock[0] += 61
+        data = await coordinator._async_update_data()
+        assert data.script == {}
+        clock[0] += 120
+        await coordinator._async_update_data()
+        assert client.async_get_script_status.call_count == 1
+        clock[0] += 200
+        await coordinator._async_update_data()
+        assert client.async_get_script_status.call_count == 2

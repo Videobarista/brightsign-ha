@@ -74,6 +74,17 @@
             "name": "Andere leiders"
           }
         }
+      },
+      "script_master_link": {
+        "name": "Verbinding met master"
+      },
+      "script_master_conflict": {
+        "name": "Masterconflict",
+        "state_attributes": {
+          "second_master": {
+            "name": "Tweede master"
+          }
+        }
       }
     },
     "button": {
@@ -149,6 +160,43 @@
       },
       "host_name": {
         "name": "Hostnaam"
+      },
+      "script_loops": {
+        "name": "Loops"
+      },
+      "script_net_mode": {
+        "name": "Netwerkmodus",
+        "state": {
+          "dhcp": "DHCP",
+          "dhcp_fallback": "Geen DHCP (terugvaladres)",
+          "static": "Vast"
+        }
+      },
+      "script_role": {
+        "name": "Scriptrol",
+        "state": {
+          "master": "Master",
+          "client": "Client",
+          "standalone": "Los"
+        }
+      },
+      "script_group": {
+        "name": "Scriptgroep"
+      },
+      "script_player": {
+        "name": "Spelernaam (script)"
+      },
+      "script_version": {
+        "name": "Scriptversie"
+      },
+      "script_ip": {
+        "name": "IP-adres (script)"
+      },
+      "script_master_ip": {
+        "name": "IP-adres master"
+      },
+      "script_last_command": {
+        "name": "Laatste commando"
       }
     },
     "switch": {
@@ -181,6 +229,11 @@
             }
           }
         }
+      }
+    },
+    "media_player": {
+      "script_playback": {
+        "name": "Weergave"
       }
     }
   },

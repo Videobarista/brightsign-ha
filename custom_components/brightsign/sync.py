@@ -178,8 +178,9 @@ def player_time(payload: str) -> datetime | None:
 class _UdpSyncProtocol(asyncio.DatagramProtocol):
     """Receive-only: masters of Ethernet sync scripts broadcasting their commands."""
 
-    def __init__(self, sources: dict[str, float]) -> None:
+    def __init__(self, sources: dict[str, float], heartbeats: set[str] | None = None) -> None:
         self._sources = sources
+        self._heartbeats = heartbeats if heartbeats is not None else set()
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         if len(data) > MAX_UDP_SYNC_DATAGRAM or not is_local_address(addr[0]):
@@ -192,6 +193,10 @@ class _UdpSyncProtocol(asyncio.DatagramProtocol):
                 return
             _LOGGER.debug("Receiving Ethernet sync commands from %s", addr[0])
         self._sources[addr[0]] = time.monotonic()
+        if text[:3] == "hbt" and addr[0] not in self._heartbeats:
+            # Newer scripts send a heartbeat every 10 seconds: a stopped master shows soon
+            self._heartbeats.add(addr[0])
+            _LOGGER.debug("Ethernet sync master %s sends heartbeats", addr[0])
 
 
 class UdpSyncListener:
@@ -202,6 +207,7 @@ class UdpSyncListener:
         self._transport: asyncio.BaseTransport | None = None
         self._users = 0
         self.sources: dict[str, float] = {}  # master address -> last seen
+        self.heartbeats: set[str] = set()  # masters that send a heartbeat
 
     async def async_start(self) -> None:
         """Listen (once, shared by all entries)."""
@@ -220,7 +226,7 @@ class UdpSyncListener:
             _LOGGER.debug("Cannot listen for Ethernet sync commands on %s: %s", UDP_SYNC_PORT, err)
             return
         self._transport, _ = await self._hass.loop.create_datagram_endpoint(
-            lambda: _UdpSyncProtocol(self.sources), sock=sock
+            lambda: _UdpSyncProtocol(self.sources, self.heartbeats), sock=sock
         )
 
     @callback

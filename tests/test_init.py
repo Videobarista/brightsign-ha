@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+import json
+import logging
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -19,6 +21,7 @@ from custom_components.brightsign.const import (
     CONF_SERIAL,
     DOMAIN,
 )
+from custom_components.brightsign.diagnostics import async_get_config_entry_diagnostics
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
@@ -30,6 +33,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.EVENT,
+    Platform.MEDIA_PLAYER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -141,6 +145,7 @@ async def test_rest_player_entities(hass: HomeAssistant) -> None:
         patch(f"{CLIENT}.async_get_edid", AsyncMock(return_value={})),
         patch(f"{CLIENT}.async_get_storage", AsyncMock(return_value={"free": 10, "size": 20})),
         patch(f"{CLIENT}.async_get_unit_name", AsyncMock(return_value="Lobby")),
+        patch(f"{CLIENT}.async_get_script_status", AsyncMock(return_value=None)),
         patch(f"{CLIENT}.async_reachable", AsyncMock(return_value=True)),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -184,5 +189,105 @@ async def test_migration_detects_the_info_page_again(hass: HomeAssistant) -> Non
         assert entry.minor_version == 2
         assert entry.data[CONF_HAS_LEGACY] is True
         legacy.assert_called()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+def _registry(status: dict[str, str]) -> dict:
+    """A registry dump with the script section and a section holding credentials."""
+    return {
+        "success": True,
+        "value": {
+            "networking": {"un": "", "access_token": "secret-access-token"},
+            "bsn": {"refresh_token": "secret-refresh-token"},
+            "indyvideo": status,
+        },
+    }
+
+
+MASTER_STATUS = {
+    "role": "master",
+    "player": "Wall-leader",
+    "group": "Wall",
+    "script": "master v2026-11-23",
+    "video_file": "loop.mp4",
+    "ip": "10.0.0.52",
+    "net_mode": "dhcp-fallback",
+    "state": "playing",
+    "volume": "50",
+    "muted": "no",
+    "loops": "12",
+    "last_command": "ply",
+}
+
+
+async def test_script_status_entities(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Entities only for the keys a player reports; the registry dump never leaks."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.brightsign")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="UJE2TEST0002",
+        title="Wall leader",
+        minor_version=2,
+        data={
+            CONF_HOST: "10.0.0.52",
+            CONF_PASSWORD: "UJE2TEST0002",
+            CONF_REST_SCHEME: "https",
+            CONF_FINGERPRINT: "ab" * 32,
+            CONF_HAS_LWS: False,
+            CONF_HAS_LEGACY: False,
+            CONF_SERIAL: "UJE2TEST0002",
+        },
+    )
+    entry.add_to_hass(hass)
+    rest = AsyncMock(return_value=_registry(MASTER_STATUS))
+    with (
+        patch(f"{CLIENT}._rest", rest),
+        patch(f"{CLIENT}.async_get_info", AsyncMock(return_value={"serial": "UJE2TEST0002"})),
+        patch(f"{CLIENT}.async_get_video_output", AsyncMock(return_value={"attached": True})),
+        patch(f"{CLIENT}.async_get_power_save", AsyncMock(return_value=False)),
+        patch(f"{CLIENT}.async_get_video_modes", AsyncMock(return_value=[])),
+        patch(f"{CLIENT}.async_get_edid", AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_get_storage", AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_get_unit_name", AsyncMock(return_value=None)),
+        patch(f"{CLIENT}.async_reachable", AsyncMock(return_value=True)),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        loops = _entity_id(hass, "sensor", "UJE2TEST0002_script_loops")
+        assert hass.states.get(loops).state == "12"
+        net_mode = _entity_id(hass, "sensor", "UJE2TEST0002_script_net_mode")
+        assert hass.states.get(net_mode).state == "dhcp_fallback"
+        role = _entity_id(hass, "sensor", "UJE2TEST0002_script_role")
+        assert hass.states.get(role).state == "master"
+        player = hass.states.get(_entity_id(hass, "media_player", "UJE2TEST0002_script_state"))
+        assert player.state == "playing"
+        assert player.attributes["volume_level"] == 0.5
+        assert player.attributes["is_volume_muted"] is False
+        assert player.attributes["media_title"] == "loop.mp4"
+        # Keys only clients have: no entities on the master
+        assert _entity_id(hass, "binary_sensor", "UJE2TEST0002_script_master_link") is None
+
+        # The player becomes a client: its new keys get entities
+        rest.return_value = _registry(
+            {**MASTER_STATUS, "role": "client", "master_link": "ok", "master_conflict": "no"}
+        )
+        coordinator = entry.runtime_data.coordinator
+        coordinator._script_read = None
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        link = _entity_id(hass, "binary_sensor", "UJE2TEST0002_script_master_link")
+        assert hass.states.get(link).state == "on"
+        conflict = _entity_id(hass, "binary_sensor", "UJE2TEST0002_script_master_conflict")
+        assert hass.states.get(conflict).state == "off"
+
+        diagnostics = json.dumps(await async_get_config_entry_diagnostics(hass, entry))
+        assert "secret" not in diagnostics
+        assert "Wall-leader" not in diagnostics
+        assert "secret" not in caplog.text
+
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

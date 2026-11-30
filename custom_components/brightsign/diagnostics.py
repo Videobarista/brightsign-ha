@@ -33,6 +33,10 @@ TO_REDACT = {
     "unit_name",
     "other_player",
     "other_leaders",
+    # Script status (the registry dump itself is never kept)
+    "player",
+    "master_ip",
+    "master_ip2",
 }
 
 

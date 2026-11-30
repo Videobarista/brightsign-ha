@@ -21,6 +21,7 @@ from custom_components.brightsign.api import (
     is_valid_udp_message,
     parse_edid,
     parse_legacy_info,
+    parse_script_status,
     parse_udp_events,
     parse_uptime,
     parse_user_vars,
@@ -218,6 +219,7 @@ async def test_fuzz_parsers_never_crash(hass: HomeAssistant) -> None:
         parse_edid(text)
         parse_video_modes(data if isinstance(data, list) else [text])
         certificate_serials(text.encode())
+        parse_script_status({"value": {"indyvideo": data if isinstance(data, dict) else text}})
         parse_ptp_header(text.encode())
         sync_domain(data if isinstance(data, dict) else None)
 

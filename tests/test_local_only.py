@@ -91,6 +91,7 @@ async def test_all_traffic_goes_to_the_player() -> None:
             client.async_send_custom("next"),
             client.async_set_user_variable("Title", "Hello"),
             client.async_get_unit_name(),
+            client.async_get_script_status(),
         ):
             with pytest.raises(Exception):  # noqa: B017 - every call fails offline
                 await call
@@ -235,3 +236,13 @@ def test_ethernet_sync_listener_only_takes_sync_commands() -> None:
     protocol.datagram_received(b"p" * 100, ("10.0.0.8", 11167))  # too large
     protocol.datagram_received(b"\xffly", ("10.0.0.9", 11167))  # not text
     assert set(sources) == {"10.0.0.5", "10.0.0.6"}
+
+
+def test_heartbeat_masters_are_remembered() -> None:
+    sources: dict = {}
+    heartbeats: set = set()
+    protocol = _UdpSyncProtocol(sources, heartbeats)
+    protocol.datagram_received(b"ply", ("10.0.0.5", 11167))
+    protocol.datagram_received(b"hbt", ("10.0.0.6", 11167))
+    assert set(sources) == {"10.0.0.5", "10.0.0.6"}
+    assert heartbeats == {"10.0.0.6"}

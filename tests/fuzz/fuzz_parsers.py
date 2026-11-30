@@ -3,6 +3,7 @@
 Run: pip install atheris && python tests/fuzz/fuzz_parsers.py -max_total_time=300
 """
 
+import json
 import sys
 
 import atheris
@@ -12,6 +13,7 @@ with atheris.instrument_imports():
         build_digest_header,
         parse_edid,
         parse_legacy_info,
+        parse_script_status,
         parse_udp_events,
         parse_user_vars,
         parse_video_modes,
@@ -33,6 +35,12 @@ def test_one_input(data: bytes) -> None:
     parse_legacy_info(text)
     parse_edid(text)
     parse_video_modes([text])
+    try:
+        decoded = json.loads(text)
+    except (ValueError, RecursionError):
+        decoded = text
+    parse_script_status(decoded)
+    parse_script_status({"value": {"indyvideo": decoded}})
 
 
 if __name__ == "__main__":

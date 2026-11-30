@@ -70,6 +70,43 @@ class BrightSignEntity(CoordinatorEntity[BrightSignCoordinator]):
         return data is not None and data.online
 
 
+class BrightSignScriptEntity(BrightSignEntity):
+    """Entity for one key of the script status (registry section "indyvideo")."""
+
+    def __init__(self, coordinator: BrightSignCoordinator, script_key: str) -> None:
+        super().__init__(coordinator, f"script_{script_key}")
+        self._script_key = script_key
+
+    def script_value(self, key: str | None = None) -> str | None:
+        """Value of a script status key; None while the player is offline or lacks it."""
+        data = self.coordinator.data
+        if data is None or not data.online:
+            return None
+        return data.script.get(key or self._script_key)
+
+
+@callback
+def async_add_script_entities(
+    coordinator: BrightSignCoordinator,
+    factories: dict[str, Callable[[], Entity]],
+    add: Callable[[list[Entity]], None],
+) -> None:
+    """Create script status entities only for the keys a player reports, also later on."""
+    added: set[str] = set()
+
+    @callback
+    def _check() -> None:
+        data = coordinator.data
+        status = data.script if data is not None else {}
+        new = [key for key in factories if key in status and key not in added]
+        if new:
+            added.update(new)
+            add([factories[key]() for key in new])
+
+    _check()
+    coordinator.config_entry.async_on_unload(coordinator.async_add_listener(_check))
+
+
 class BrightSignSyncEntity(Entity):
     """Entity fed by passive sync multicast traffic from this player."""
 

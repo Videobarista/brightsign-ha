@@ -14,7 +14,7 @@ from custom_components.brightsign.const import (
 )
 from custom_components.brightsign.ptp import PtpListener, PtpSource
 from custom_components.brightsign.sync import SyncListener, UdpSyncListener
-from custom_components.brightsign.sync_monitor import SyncMonitor
+from custom_components.brightsign.sync_monitor import SyncMonitor, script_sends_heartbeat
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
@@ -117,3 +117,81 @@ async def test_ethernet_sync_masters(hass: HomeAssistant) -> None:
     assert ir.async_get(hass).async_get_issue(DOMAIN, "sync_conflict_udp_11167") is not None
     stop()
     assert ir.async_get(hass).async_get_issue(DOMAIN, "sync_conflict_udp_11167") is None
+
+
+def test_script_versions_with_heartbeat() -> None:
+    assert script_sends_heartbeat("client v2026-11-23")
+    assert script_sends_heartbeat("2026-12-01")
+    assert not script_sends_heartbeat("v2026-11-19")
+    assert not script_sends_heartbeat("v2019-04-05")
+    assert not script_sends_heartbeat(None)
+
+
+async def test_registry_roles_and_client_reported_conflict(hass: HomeAssistant) -> None:
+    """Script roles from the registry show followers; a client's second master is a conflict."""
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    udp_sync = UdpSyncListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, udp_sync)
+    stops = [
+        monitor.async_register(LEADER_A, "Wall-leader"),
+        monitor.async_register(FOLLOWER, "Wall-follower1"),
+    ]
+    monitor.async_set_script_status(
+        LEADER_A, {"role": "master", "group": "Wall", "script": "master v2026-11-23"}
+    )
+    monitor.async_set_script_status(
+        FOLLOWER,
+        {"role": "client", "group": "Wall", "master_ip": LEADER_A, "master_conflict": "no"},
+    )
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
+    assert monitor.view(LEADER_A).sync_group == "Wall"
+    assert monitor.view(FOLLOWER).role == SYNC_ROLE_FOLLOWER
+    assert monitor.view(FOLLOWER).sync_group == "Wall"
+    assert not monitor.view(LEADER_A).conflict
+
+    # The client hears a second master that Home Assistant itself cannot hear
+    monitor.async_set_script_status(
+        FOLLOWER,
+        {
+            "role": "client",
+            "group": "Wall",
+            "master_ip": LEADER_A,
+            "master_conflict": "yes",
+            "master_ip2": "10.0.0.30",
+        },
+    )
+    for _ in range(SYNC_CONFLICT_CHECKS):
+        monitor.async_check()
+    assert monitor.view(LEADER_A).conflict
+    assert monitor.view(LEADER_A).other_leaders == ("10.0.0.30",)
+    assert not monitor.view(FOLLOWER).conflict  # shown on the leaders
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "sync_conflict_udp_11167") is not None
+
+    # A public address reported by a client is ignored
+    monitor.async_set_script_status(
+        FOLLOWER,
+        {"role": "client", "master_conflict": "yes", "master_ip": "8.8.8.8", "master_ip2": "x"},
+    )
+    monitor.async_check()
+    assert not monitor.view(LEADER_A).conflict
+    for stop in stops:
+        stop()
+
+
+async def test_master_with_heartbeat_is_forgotten_after_a_minute(hass: HomeAssistant) -> None:
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    udp_sync = UdpSyncListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, udp_sync)
+    stops = [monitor.async_register(LEADER_A, "A"), monitor.async_register(LEADER_B, "B")]
+    two_minutes_ago = time.monotonic() - 120
+    udp_sync.sources[LEADER_A] = two_minutes_ago
+    udp_sync.sources[LEADER_B] = two_minutes_ago
+    udp_sync.heartbeats.add(LEADER_A)  # sends heartbeats: silent for 2 minutes = stopped
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_NONE
+    assert monitor.view(LEADER_B).role == SYNC_ROLE_LEADER  # older script: 10 minutes
+    for stop in stops:
+        stop()

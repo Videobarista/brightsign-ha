@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+from time import monotonic
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -33,6 +34,8 @@ from .const import (
     DOMAIN,
     REDETECT_EVERY,
     SCAN_INTERVAL,
+    SCRIPT_STATUS_ABSENT_INTERVAL,
+    SCRIPT_STATUS_INTERVAL,
     STORAGE_POLL_EVERY,
 )
 
@@ -59,6 +62,7 @@ class BrightSignData:
     storage: dict[str, int] = field(default_factory=dict)
     unit_name: str | None = None  # REST: registry networking/un
     other_player: str | None = None  # serial of another player found at this address
+    script: dict[str, str] = field(default_factory=dict)  # script status from the registry
 
     @property
     def player_name(self) -> str | None:
@@ -115,6 +119,9 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
         self._cycle = 0
         self._unit_name: str | None = None
         self._unit_name_supported = True
+        self._script: dict[str, str] | None = None  # None: no script section (yet)
+        self._script_supported = True
+        self._script_read: float | None = None  # monotonic time of the last read
         self._video_modes: list[str] = []
         self._display: dict[str, str] = {}
         self._display_attached: object = None
@@ -258,10 +265,37 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
                 self._unit_name_supported = False  # not offered (or not allowed): stop asking
             except BrightSignConnectionError as err:
                 _LOGGER.debug("Unit name of %s not available: %s", self.client.host, err)
+        await self._async_update_script_status()
+        data.script = dict(self._script or {})
         data.unit_name = self._unit_name
         data.video_modes = self._video_modes
         data.display = self._display if attached is not False else {}
         data.storage = self._storage
+
+    async def _async_update_script_status(self) -> None:
+        """Read the script status from the registry, at most once a minute."""
+        if not self._script_supported:
+            return
+        now = monotonic()
+        interval = SCRIPT_STATUS_INTERVAL if self._script else SCRIPT_STATUS_ABSENT_INTERVAL
+        if self._script_read is not None and now - self._script_read < interval:
+            return
+        self._script_read = now
+        try:
+            status = await self.client.async_get_script_status()
+        except (BrightSignNotSupported, BrightSignAuthError):
+            self._script_supported = False  # no registry access: stop asking
+            return
+        except BrightSignConnectionError as err:
+            _LOGGER.debug("Script status of %s not available: %s", self.client.host, err)
+            return
+        if (status is None) != (self._script is None):
+            _LOGGER.debug(
+                "Script status on %s: %s",
+                self.client.host,
+                "found" if status is not None else "none",
+            )
+        self._script = status
 
     async def _async_detect_legacy(self) -> None:
         """Entries made before the Info page fallback: detect it once, quietly."""

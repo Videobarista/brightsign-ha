@@ -8,7 +8,12 @@ Combines the two passive listeners every few seconds:
   requests; the PTP domain is shared by all players of a group. Other devices can use PTP
   too (for example audio networks), so only configured players are taken from it.
 - Ethernet sync scripts (sync.py): the master broadcasts short commands to UDP 11167 when
-  its video (re)starts. Clients do not send anything, so only the master is seen.
+  its video (re)starts, and newer scripts a heartbeat every 10 seconds. Clients do not send
+  anything themselves.
+- The script status some players keep in their registry (read by the coordinator):
+  the role (master, client, standalone) and group of every script player, and on clients
+  whether they hear a second master. That also shows followers, and conflicts with a master
+  Home Assistant itself cannot hear.
 
 Two leaders in the same group is a conflict: after it lasts 30 seconds it is shown on the
 players involved and as a repair issue, with the addresses of all leaders (also those
@@ -20,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+import ipaddress
 import logging
 import re
 import time
@@ -29,8 +35,12 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
+from .api import is_local_address
 from .const import (
     DOMAIN,
+    SCRIPT_HEARTBEAT_SINCE,
+    SCRIPT_ROLE_CLIENT,
+    SCRIPT_ROLE_MASTER,
     SIGNAL_SYNC_ROLE,
     SYNC_CHECK_INTERVAL,
     SYNC_CONFLICT_CHECKS,
@@ -38,6 +48,7 @@ from .const import (
     SYNC_ROLE_LEADER,
     SYNC_ROLE_NONE,
     SYNC_TIMEOUT,
+    UDP_SYNC_HEARTBEAT_TIMEOUT,
     UDP_SYNC_PORT,
     UDP_SYNC_TIMEOUT,
 )
@@ -46,6 +57,21 @@ from .sync import SyncListener, UdpSyncListener
 
 _LOGGER = logging.getLogger(__name__)
 _SHARED_KEY = f"{DOMAIN}_sync_monitor"
+_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def script_sends_heartbeat(version: str | None) -> bool:
+    """True for script versions (dated YYYY-MM-DD) that send a heartbeat."""
+    match = _DATE.search(version or "")
+    return bool(match) and match.group(0) >= SCRIPT_HEARTBEAT_SINCE
+
+
+def _local_ipv4(value: str | None) -> str | None:
+    try:
+        address = str(ipaddress.IPv4Address((value or "").strip()))
+    except ValueError:
+        return None
+    return address if is_local_address(address) else None
 
 
 @dataclass(frozen=True)
@@ -78,6 +104,8 @@ class SyncMonitor:
         self._ptp = ptp
         self._udp_sync = udp_sync
         self._players: dict[str, str] = {}  # configured host -> player name
+        self._scripts: dict[str, dict[str, str]] = {}  # host -> script status
+        self._udp_label = f"UDP {UDP_SYNC_PORT}"
         self._views: dict[str, SyncView] = {}
         self._seen: set[str] = set()
         self._first_seen: dict[str, list[Callable[[], None]]] = {}
@@ -98,6 +126,7 @@ class SyncMonitor:
         @callback
         def unregister() -> None:
             self._players.pop(host, None)
+            self._scripts.pop(host, None)
             self._views.pop(host, None)
             self._seen.discard(host)
             self._first_seen.pop(host, None)
@@ -109,6 +138,20 @@ class SyncMonitor:
                 self._conflict_checks.clear()
 
         return unregister
+
+    @callback
+    def async_set_script_status(self, host: str, status: dict[str, str]) -> None:
+        """Latest script status of a configured player (empty: none or offline)."""
+        if host in self._players:
+            if status:
+                self._scripts[host] = dict(status)
+            else:
+                self._scripts.pop(host, None)
+
+    def _heartbeat_master(self, address: str) -> bool:
+        if address in self._udp_sync.heartbeats:
+            return True
+        return script_sends_heartbeat(self._scripts.get(address, {}).get("script"))
 
     def view(self, host: str) -> SyncView:
         """Current sync situation of a configured player."""
@@ -155,31 +198,66 @@ class SyncMonitor:
             elif follower:
                 ptp_roles[address] = (SYNC_ROLE_FOLLOWER, source.domain)
 
-        # Ethernet sync scripts: every recent sender is a master (one group per port)
+        # Ethernet sync scripts: every recent sender is a master. Masters that send a
+        # heartbeat are forgotten after a minute, older ones after ten.
         udp_masters = [
             address
             for address, last_seen in list(self._udp_sync.sources.items())
-            if now - last_seen < UDP_SYNC_TIMEOUT
+            if now - last_seen
+            < (UDP_SYNC_HEARTBEAT_TIMEOUT if self._heartbeat_master(address) else UDP_SYNC_TIMEOUT)
         ]
         udp_group = f"UDP {UDP_SYNC_PORT}"
 
+        # Script status from the registry: roles and groups, and on clients a second master.
+        # All script masters on one network broadcast to the same port, so they share one
+        # group for conflicts, whatever group name they report.
+        script_roles: dict[str, str] = {}
+        udp_leaders = set(udp_masters)
+        for host, status in list(self._scripts.items()):
+            role = status.get("role", "").lower()
+            if role == SCRIPT_ROLE_MASTER:
+                script_roles[host] = SYNC_ROLE_LEADER
+                udp_leaders.add(host)
+            elif role == SCRIPT_ROLE_CLIENT:
+                script_roles[host] = SYNC_ROLE_FOLLOWER
+                if status.get("master_conflict", "").lower() == "yes":
+                    for key in ("master_ip", "master_ip2"):
+                        if address := _local_ipv4(status.get(key)):
+                            udp_leaders.add(address)
+
+        script_groups = sorted(
+            {status["group"] for status in self._scripts.values() if status.get("group")}
+        )
+        self._udp_label = udp_group + (f" ({', '.join(script_groups)})" if script_groups else "")
         conflicts = self._async_update_conflicts(
-            {"sync": sync_groups, "ptp": ptp_groups, "udp": {str(UDP_SYNC_PORT): udp_masters}}
+            {
+                "sync": sync_groups,
+                "ptp": ptp_groups,
+                "udp": {str(UDP_SYNC_PORT): sorted(udp_leaders)},
+            }
         )
 
         for host in list(self._players):
             udp_master = host in udp_masters
-            leader = host in sync_active or udp_master
-            role = SYNC_ROLE_LEADER if leader else SYNC_ROLE_NONE
+            script_group = (
+                self._scripts.get(host, {}).get("group") if host in script_roles else None
+            )
+            role = SYNC_ROLE_LEADER if host in sync_active or udp_master else SYNC_ROLE_NONE
+            if host in script_roles and host not in sync_active:
+                role = script_roles[host]
             ptp_domain = None
             if host in ptp_roles:
                 ptp_role, ptp_domain = ptp_roles[host]
                 if role == SYNC_ROLE_NONE:
                     role = ptp_role
             leaders = conflicts.get(host, ())
+            if role != SYNC_ROLE_LEADER:
+                leaders = ()  # conflicts are shown on the leaders
             view = SyncView(
                 role=role,
-                sync_group=sync_active.get(host) or (udp_group if udp_master else None),
+                sync_group=sync_active.get(host)
+                or script_group
+                or (udp_group if udp_master or host in script_roles else None),
                 ptp_domain=ptp_domain,
                 conflict=bool(leaders),
                 other_leaders=tuple(address for address in leaders if address != host),
@@ -225,7 +303,7 @@ class SyncMonitor:
             f"{self._players[address]} ({address})" if address in self._players else address
             for address in leaders
         )
-        label = {"sync": group, "ptp": f"PTP {group}", "udp": f"UDP {group}"}[kind]
+        label = {"sync": group, "ptp": f"PTP {group}", "udp": self._udp_label}[kind]
         _LOGGER.warning("Sync group %s has more than one leader: %s", label, names)
         ir.async_create_issue(
             self._hass,

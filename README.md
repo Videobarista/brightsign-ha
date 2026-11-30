@@ -35,6 +35,7 @@ The integration detects this per player:
 | **Presentation web server** (BrightAuthor Local Web Server) | Presentation with the Local Web Server on | Autorun version, a text entity per user variable (read and change), a button per UDP command of the presentation |
 | **UDP messages** from the presentation | Presentation sends UDP to Home Assistant | *UDP message* event entity, *Last UDP message* sensor, `brightsign_udp_message` event |
 | **Sync traffic** (passive) | Player is part of a sync group | Sync role (leader/follower), sync group, PTP domain, sync conflict; on the leader also sync running, sync item, item started, last item duration |
+| **Script status** (registry) | Player with the REST API runs a script that publishes its status in the registry | Playback (state, volume, mute, video file), loops, master link, master conflict, network mode and script details — see [Script status](#script-status) |
 | **Network** | Always | Online, IP address, serial number, host name |
 
 Every player also gets a device with its model, OS version and serial number.
@@ -112,6 +113,32 @@ How roles are recognized:
   master is shown.
 - BrightSignOS 8 and newer encrypt sync messages by default: the leader and its group are
   still shown, the sync item is not.
+
+## Script status
+
+A BrightScript on the player can publish its status in the player's registry (section
+`indyvideo`, all values as text). On players with the DWS REST API the integration reads it at
+most once a minute and creates entities only for the keys the player reports:
+
+| Keys | Entity |
+|---|---|
+| `state`, `volume`, `muted`, `video_file` | **Playback** media player (read-only): playing, paused or starting, volume (0–100), mute (`yes`/`no`) and video file |
+| `loops` | **Loops**: how often the video has looped. When it stops increasing while the player is online, the player hangs |
+| `master_link` | **Master link** (followers): `ok` while the follower really hears its leader, `lost` when not |
+| `master_conflict`, `master_ip2` | **Master conflict** (followers): `yes` when the follower hears a second leader; the attribute shows that leader's address |
+| `net_mode` | **Network mode**: `dhcp`, `static`, or `dhcp-fallback` (no DHCP lease, fallback address) |
+| `last_command` | **Last command** the script received |
+| `role`, `group`, `player`, `script`, `ip`, `master_ip` | Diagnostic: role (`master`, `client`, `standalone`), group, player name, script version, IP address, leader IP address |
+
+The script status also improves the sync monitoring:
+
+- Followers (`role` is `client`) show up in *Sync role*, with `group` as *Sync group*.
+- A follower that hears a second leader raises *Sync conflict* and the repair message, also
+  when Home Assistant cannot hear that leader itself (for example on another network segment).
+- Leaders that send a heartbeat (`hbt` to UDP 11167 every 10 seconds) are noticed within a
+  minute when they stop; leaders without a heartbeat within 10 minutes.
+
+Players without the REST API (older BrightSignOS) cannot share this status.
 
 ## Options
 
@@ -211,6 +238,10 @@ BrightAuthor:connected presentation that works with Home Assistant.
 - **Network scan**: only when you open **Add integration**, only in Home Assistant's own private
   IPv4 networks (at most 1024 addresses). Each address gets one TCP connection attempt on port
   80 that is closed right away; players are recognized by their MAC address in the ARP table.
+- **Registry**: BrightSign only offers the registry as a whole. For the script status the
+  integration reads it once a minute and keeps only the known keys of the script status
+  section; the rest of the dump (it can hold credentials such as access tokens) is dropped
+  right away and is never logged, stored or put in diagnostics.
 - **Gentle on the player**: one poll every 30 seconds, one command at a time.
 
 ### Local only

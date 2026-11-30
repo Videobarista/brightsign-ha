@@ -68,6 +68,18 @@ EVENT_UDP_MESSAGE = "brightsign_udp_message"
 STORAGE_POLL_EVERY = 20  # polls (10 minutes)
 REDETECT_EVERY = 10  # polls (5 minutes): look again for a web server or Info page
 
+# Status a player script keeps in its own registry section. Scripts write it
+# with little flushing (to spare the flash memory), so reading more often than once a minute
+# gains nothing.
+SCRIPT_STATUS_INTERVAL = 60  # seconds between two reads
+SCRIPT_STATUS_ABSENT_INTERVAL = 300  # seconds, for players without the section
+SCRIPT_ROLE_MASTER = "master"
+SCRIPT_ROLE_CLIENT = "client"
+SCRIPT_ROLE_STANDALONE = "standalone"
+# Script versions from this date send a heartbeat ("hbt") to UDP 11167 every 10 seconds
+SCRIPT_HEARTBEAT_SINCE = "2026-11-23"
+UDP_SYNC_HEARTBEAT_TIMEOUT = 60  # seconds, for masters that send heartbeats
+
 SERVICE_SEND_UDP = "send_udp"
 SERVICE_SEND_COMMAND = "send_command"
 ATTR_DEVICE_ID = "device_id"

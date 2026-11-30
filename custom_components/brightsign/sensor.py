@@ -24,6 +24,9 @@ from .const import (
     CONF_HOSTNAME,
     CONF_SERIAL,
     DOMAIN,
+    SCRIPT_ROLE_CLIENT,
+    SCRIPT_ROLE_MASTER,
+    SCRIPT_ROLE_STANDALONE,
     SYNC_ROLE_FOLLOWER,
     SYNC_ROLE_LEADER,
     SYNC_ROLE_NONE,
@@ -31,8 +34,10 @@ from .const import (
 from .coordinator import BrightSignCoordinator, BrightSignData
 from .entity import (
     BrightSignEntity,
+    BrightSignScriptEntity,
     BrightSignSyncEntity,
     BrightSignSyncRoleEntity,
+    async_add_script_entities,
     async_add_sync_entities_when_leader,
     async_add_when_in_sync_group,
     build_device_info,
@@ -213,6 +218,101 @@ async def async_setup_entry(
         udp_events.async_on_first_seen(
             lambda: async_add_entities([LastUdpMessageSensor(coordinator, udp_events)])
         )
+    async_add_script_entities(
+        coordinator,
+        {
+            description.key: (lambda d=description: ScriptSensor(coordinator, d))
+            for description in SCRIPT_SENSORS
+        },
+        async_add_entities,
+    )
+
+
+def _script_int(value: str | None, maximum: int | None = None) -> int | None:
+    if value is None or not value.isdigit():
+        return None
+    number = int(value)
+    return None if maximum is not None and number > maximum else number
+
+
+def _script_option(options: list[str]) -> Callable[[str | None], str | None]:
+    def convert(value: str | None) -> str | None:
+        option = (value or "").strip().lower().replace("-", "_")
+        return option if option in options else None
+
+    return convert
+
+
+NET_MODES = ["dhcp", "dhcp_fallback", "static"]
+SCRIPT_ROLES = [SCRIPT_ROLE_MASTER, SCRIPT_ROLE_CLIENT, SCRIPT_ROLE_STANDALONE]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScriptSensorDescription(SensorEntityDescription):
+    """Sensor for one key of the script status."""
+
+    convert: Callable[[str | None], Any] = lambda value: value
+
+
+SCRIPT_SENSORS: tuple[ScriptSensorDescription, ...] = (
+    ScriptSensorDescription(
+        key="loops",
+        translation_key="script_loops",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        convert=_script_int,
+    ),
+    ScriptSensorDescription(
+        key="net_mode",
+        translation_key="script_net_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=NET_MODES,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        convert=_script_option(NET_MODES),
+    ),
+    ScriptSensorDescription(
+        key="role",
+        translation_key="script_role",
+        device_class=SensorDeviceClass.ENUM,
+        options=SCRIPT_ROLES,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        convert=_script_option(SCRIPT_ROLES),
+    ),
+    ScriptSensorDescription(
+        key="group", translation_key="script_group", entity_category=EntityCategory.DIAGNOSTIC
+    ),
+    ScriptSensorDescription(
+        key="player", translation_key="script_player", entity_category=EntityCategory.DIAGNOSTIC
+    ),
+    ScriptSensorDescription(
+        key="script", translation_key="script_version", entity_category=EntityCategory.DIAGNOSTIC
+    ),
+    ScriptSensorDescription(
+        key="ip", translation_key="script_ip", entity_category=EntityCategory.DIAGNOSTIC
+    ),
+    ScriptSensorDescription(
+        key="master_ip",
+        translation_key="script_master_ip",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    ScriptSensorDescription(key="last_command", translation_key="script_last_command"),
+)
+
+
+class ScriptSensor(BrightSignScriptEntity, SensorEntity):
+    """One key of the script status."""
+
+    entity_description: ScriptSensorDescription
+
+    def __init__(
+        self, coordinator: BrightSignCoordinator, description: ScriptSensorDescription
+    ) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.convert(self.script_value())
 
 
 def _async_remove_entity(hass: HomeAssistant, entry: BrightSignConfigEntry, key: str) -> None:
