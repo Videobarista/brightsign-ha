@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
@@ -25,7 +26,14 @@ def build_device_info(coordinator: BrightSignCoordinator) -> DeviceInfo:
     info = data.info if data else {}
     identity = data.lws.identity if data and data.lws else {}
     legacy = data.legacy if data else {}
-    device = DeviceInfo(
+    # Optional fields go in at construction: device infos are dataclasses, and setting a
+    # field afterwards (device["..."] = ...) is deprecated.
+    optional: dict[str, Any] = {}
+    if not coordinator.network_only:  # a network-only player has no web page to open
+        optional["configuration_url"] = f"http://{entry.data[CONF_HOST]}/"
+    if mac := entry.data.get(CONF_MAC):
+        optional["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
+    return DeviceInfo(
         identifiers={(DOMAIN, entry.unique_id or entry.entry_id)},
         manufacturer=MANUFACTURER,
         name=entry.title,
@@ -37,12 +45,8 @@ def build_device_info(coordinator: BrightSignCoordinator) -> DeviceInfo:
         or identity.get("serialNumber")
         or legacy.get("serial")
         or entry.data.get(CONF_SERIAL),
+        **optional,
     )
-    if not coordinator.network_only:  # a network-only player has no web page to open
-        device["configuration_url"] = f"http://{entry.data[CONF_HOST]}/"
-    if mac := entry.data.get(CONF_MAC):
-        device["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
-    return device
 
 
 class BrightSignEntity(CoordinatorEntity[BrightSignCoordinator]):

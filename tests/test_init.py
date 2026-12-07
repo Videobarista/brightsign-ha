@@ -102,6 +102,10 @@ async def test_basic_player_and_sync_role(hass: HomeAssistant) -> None:
         assert hass.states.get(host_name).state == "Wall-leader"
         source = _entity_id(hass, "sensor", "ABCD12345678_data_source")
         assert hass.states.get(source).state == "basic"
+        registry = dr.async_get(hass)
+        device = registry.async_get_device_by_identifier((DOMAIN, "ABCD12345678"), entry.entry_id)
+        assert device is not None
+        assert device.configuration_url == "http://10.0.0.5/"
         assert _entity_id(hass, "sensor", "ABCD12345678_sync_role") is None
 
         runtime = entry.runtime_data
@@ -342,6 +346,7 @@ async def test_network_only_player(hass: HomeAssistant) -> None:
         device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, unique), entry.entry_id)
         assert device is not None
         assert device.configuration_url is None  # no web page to open
+        assert device.connections == {(dr.CONNECTION_NETWORK_MAC, "90:ac:3f:00:00:66")}
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
