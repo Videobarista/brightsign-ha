@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.brightsign.api import BrightSignConnectionError, LwsData, ProbeResult
@@ -145,6 +147,42 @@ async def test_adopted_name_follows_the_player(hass: HomeAssistant) -> None:
     hass.config_entries.async_update_entry(entry, title="Lobby screen")  # renamed by the user
     await coordinator._async_update_data()
     assert entry.title == "Lobby screen"
+
+
+async def test_script_name_goes_before_an_old_unit_name(hass: HomeAssistant) -> None:
+    """The SD card that runs now names the player, not a unit name from an earlier set-up."""
+    entry = _entry(hass)
+    client = _client("AAAA11111111")
+    client.async_get_script_status = AsyncMock(
+        return_value={"player": "Lobby-single1", "role": "standalone"}
+    )
+    coordinator = BrightSignCoordinator(hass, entry, client, has_rest=True, has_lws=False)
+    data = await coordinator._async_update_data()
+    assert data.unit_name == "Wall-leader"
+    assert entry.title == "Lobby-single1"
+
+
+async def test_name_of_another_player_is_not_taken(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two players never end up with the same name."""
+    caplog.set_level(logging.INFO, logger="custom_components.brightsign")
+    other = MockConfigEntry(
+        domain=DOMAIN, unique_id="BBBB22222222", title="Wall-leader", data={CONF_HOST: "10.0.0.8"}
+    )
+    other.add_to_hass(hass)
+    entry = _entry(hass)
+    coordinator = BrightSignCoordinator(
+        hass, entry, _client("AAAA11111111"), has_rest=True, has_lws=False
+    )
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    assert entry.title == "BrightSign XT1144 AAAA11111111"
+    assert caplog.text.count("which another BrightSign player already has") == 1
+
+    hass.config_entries.async_update_entry(other, title="Wall-leader 2")  # name is free again
+    await coordinator._async_update_data()
+    assert entry.title == "Wall-leader"
 
 
 async def test_script_status_read_at_most_once_a_minute(hass: HomeAssistant) -> None:

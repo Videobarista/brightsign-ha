@@ -91,12 +91,60 @@ async def test_ptp_from_other_devices_is_ignored(hass: HomeAssistant) -> None:
     ptp.sources[LEADER_A] = PtpSource(domain=0, master_seen=now)
     ptp.sources["10.0.0.99"] = PtpSource(domain=0, master_seen=now)  # audio grandmaster
     for _ in range(SYNC_CONFLICT_CHECKS + 1):
+        sync.sources[LEADER_A] = (time.monotonic(), "1")  # a presentation that really syncs
         ptp.sources[LEADER_A].master_seen = time.monotonic()
         ptp.sources["10.0.0.99"].master_seen = time.monotonic()
         monitor.async_check()
     assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
     assert not monitor.view(LEADER_A).conflict
     stop()
+
+
+async def test_ptp_alone_is_no_sync(hass: HomeAssistant) -> None:
+    """Players keep their PTP setting after a sync presentation: a clock alone is no sync."""
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    udp_sync = UdpSyncListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, udp_sync)
+    players = (LEADER_A, FOLLOWER, LEADER_B)
+    unregister = [monitor.async_register(host, f"Player {host}") for host in players]
+    for _ in range(SYNC_CONFLICT_CHECKS + 1):
+        now = time.monotonic()
+        ptp.sources[LEADER_A] = PtpSource(domain=1, master_seen=now)
+        ptp.sources[LEADER_B] = PtpSource(domain=1, master_seen=now)
+        ptp.sources[FOLLOWER] = PtpSource(domain=1, follower_seen=now)
+        monitor.async_check()
+    for host in players:
+        assert monitor.view(host).role == SYNC_ROLE_NONE
+        assert monitor.view(host).ptp_domain == 1  # the setting is still shown
+        assert not monitor.view(host).conflict
+        assert not monitor.seen(host)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "sync_conflict_ptp_1") is None
+    for stop in unregister:
+        stop()
+
+
+async def test_standalone_script_is_never_in_a_sync_group(hass: HomeAssistant) -> None:
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    udp_sync = UdpSyncListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, udp_sync)
+    unregister = [
+        monitor.async_register(LEADER_A, "Wall-leader"),
+        monitor.async_register(FOLLOWER, "Lobby-single"),
+    ]
+    now = time.monotonic()
+    sync.sources[LEADER_A] = (now, "1")  # a real sync group elsewhere on the network
+    ptp.sources[LEADER_A] = PtpSource(domain=1, master_seen=now)
+    ptp.sources[FOLLOWER] = PtpSource(domain=1, follower_seen=now)  # old PTP setting
+    monitor.async_set_script_status(FOLLOWER, {"role": "standalone", "group": "-"})
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
+    assert monitor.view(FOLLOWER).role == SYNC_ROLE_NONE
+    assert monitor.view(FOLLOWER).sync_group is None
+    assert not monitor.seen(FOLLOWER)
+    for stop in unregister:
+        stop()
 
 
 async def test_ethernet_sync_masters(hass: HomeAssistant) -> None:

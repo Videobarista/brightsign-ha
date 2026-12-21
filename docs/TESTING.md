@@ -105,3 +105,16 @@ Home Assistant:
 | Switch on its local DWS | Within 5 minutes the player is picked up: with the default password (its serial number) by itself, otherwise Home Assistant asks for the DWS password |
 | Type an address where nothing answers | *Nothing answers at this address* |
 
+## 7. Players without sync
+
+Players that once ran a sync presentation (PTP domain still set) and now run a script without
+sync:
+
+| Check | Expected |
+| --- | --- |
+| Sync role | *None* on every player, also while they exchange PTP |
+| PTP domain | Still shows the old domain |
+| Two of them PTP master | No sync conflict, no repair message |
+| Start a real sync presentation on two of them | Leader and follower again |
+| Two SD cards with the same player name | The second player keeps its current name; the log says why |
+

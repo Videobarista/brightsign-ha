@@ -42,9 +42,13 @@ Every player also gets a device with its model, OS version and serial number.
 
 ### Names
 
-Players are named after the name they report (unit name, presentation or Info page), or else
-their own host name on the network. A name given by the integration follows the player when
-it changes (for example with a new presentation); a name you choose yourself is kept.
+Players are named after the name they report: first the player name of a script that reports
+its status (see [Script status](#script-status)), then the unit name, presentation or Info
+page, or else their own host name on the network. A name given by the integration follows the
+player when it changes (for example with a new presentation); a name you choose yourself is
+kept. Two players never get the same name: when a player reports a name another player
+already has, it keeps its current name until the name is free (give every SD card its own
+player name).
 
 ### Changes on the player
 
@@ -121,6 +125,11 @@ How roles are recognized:
   master is shown.
 - BrightSignOS 8 and newer encrypt sync messages by default: the leader and its group are
   still shown, the sync item is not.
+- **PTP alone is not sync**: a player keeps its PTP setting after a sync presentation is gone
+  and keeps electing a clock master with the other players in its PTP domain. So PTP only
+  makes leaders and followers (and PTP conflicts) while a presentation really syncs; the PTP
+  domain itself is still shown.
+- A player whose script reports `standalone` is never a leader or follower.
 
 ## Script status
 
@@ -140,7 +149,8 @@ most once a minute and creates entities only for the keys the player reports:
 
 The script status also improves the sync monitoring:
 
-- Followers (`role` is `client`) show up in *Sync role*, with `group` as *Sync group*.
+- Followers (`role` is `client`) show up in *Sync role*, with `group` as *Sync group*;
+  standalone players (`role` is `standalone`) never show up as leader or follower.
 - A follower that hears a second leader raises *Sync conflict* and the repair message, also
   when Home Assistant cannot hear that leader itself (for example on another network segment).
 - Leaders that send a heartbeat (`hbt` to UDP 11167 every 10 seconds) are noticed within a

@@ -126,6 +126,7 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
         self.network_only = bool(entry.data.get(CONF_NETWORK_ONLY))
         self._polls = 0
         self._cycle = 0
+        self._name_in_use: str | None = None  # name kept back because another player has it
         self._unit_name: str | None = None
         self._unit_name_supported = True
         self._script: dict[str, str] | None = None  # None: no script section (yet)
@@ -195,6 +196,14 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
             return BrightSignData(other_player=data.reported_serial)
         self._async_adopt_player_name(data)
         return data
+
+    def _name_taken(self, name: str) -> bool:
+        """True when another BrightSign player in Home Assistant already has this name."""
+        wanted = name.casefold()
+        return any(
+            other.entry_id != self.config_entry.entry_id and other.title.casefold() == wanted
+            for other in self.hass.config_entries.async_entries(DOMAIN)
+        )
 
     def _async_check_identity(self, data: BrightSignData) -> bool:
         """False when another player answers at this address (e.g. after a DHCP change)."""
@@ -369,14 +378,21 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
         )
 
     def _async_adopt_player_name(self, data: BrightSignData) -> None:
-        """Replace an address-based default title by the player's own (network) name."""
+        """Replace an address-based default title by the player's own (network) name.
+
+        The name a script reports comes first: it is what the SD card that runs now says,
+        while a unit name can be left over from an earlier set-up of the player.
+        """
         entry = self.config_entry
         hostname = str(entry.data.get(CONF_HOSTNAME) or "")
         # A host name of its own (not the default brightsign-<serial>) names the player too
         network_name = (
             hostname if hostname and not hostname.lower().startswith("brightsign-") else None
         )
-        name = data.player_name or network_name
+        script_name = data.script.get("player")
+        if script_name == "-":
+            script_name = None
+        name = script_name or data.player_name or network_name
         if not name or entry.title == name:
             return
         serial = entry.data.get(CONF_SERIAL) or data.legacy.get("serial") or ""
@@ -392,6 +408,18 @@ class BrightSignCoordinator(DataUpdateCoordinator[BrightSignData]):
         )
         if not generated:
             return  # the user chose this name
+        if self._name_taken(name):
+            if self._name_in_use != name:
+                self._name_in_use = name
+                _LOGGER.info(
+                    "%s reports the name %s, which another BrightSign player already has; "
+                    "keeping %s",
+                    self.client.host,
+                    name,
+                    entry.title,
+                )
+            return
+        self._name_in_use = None
         self.hass.config_entries.async_update_entry(
             entry, title=name, data={**entry.data, CONF_ADOPTED_NAME: name}
         )
