@@ -6,17 +6,14 @@ Combines the two passive listeners every few seconds:
   messages is the sync group (not readable when the traffic is encrypted).
 - PTP traffic (ptp.py): the PTP master of a group is its leader, followers send delay
   requests; the PTP domain is shared by all players of a group. Other devices can use PTP
-  too (for example audio networks), so only configured players are taken from it. A player
-  keeps its PTP setting after a sync presentation is gone and keeps electing a clock master
-  with the others, so PTP only counts while roSyncManager traffic shows that a presentation
-  really plays in sync.
+  too (for example audio networks), so only configured players are taken from it.
 - Ethernet sync scripts (sync.py): the master broadcasts short commands to UDP 11167 when
   its video (re)starts, and newer scripts a heartbeat every 10 seconds. Clients do not send
   anything themselves.
 - The script status some players keep in their registry (read by the coordinator):
   the role (master, client, standalone) and group of every script player, and on clients
   whether they hear a second master. That also shows followers, and conflicts with a master
-  Home Assistant itself cannot hear. A standalone script player is never leader or follower.
+  Home Assistant itself cannot hear.
 
 Two leaders in the same group is a conflict: after it lasts 30 seconds it is shown on the
 players involved and as a repair issue, with the addresses of all leaders (also those
@@ -44,7 +41,6 @@ from .const import (
     SCRIPT_HEARTBEAT_SINCE,
     SCRIPT_ROLE_CLIENT,
     SCRIPT_ROLE_MASTER,
-    SCRIPT_ROLE_STANDALONE,
     SIGNAL_SYNC_ROLE,
     SYNC_CHECK_INTERVAL,
     SYNC_CONFLICT_CHECKS,
@@ -186,9 +182,7 @@ class SyncMonitor:
                 if domain:
                     sync_groups.setdefault(domain, []).append(address)
 
-        # PTP: masters and followers among the configured players. Only a sync role while a
-        # presentation really syncs: without roSyncManager traffic it is just a clock.
-        ptp_syncs = bool(sync_active)
+        # PTP: masters and followers among the configured players
         ptp_roles: dict[str, tuple[str, int]] = {}
         ptp_groups: dict[str, list[str]] = {}
         for address, source in list(self._ptp.sources.items()):
@@ -238,7 +232,7 @@ class SyncMonitor:
         conflicts = self._async_update_conflicts(
             {
                 "sync": sync_groups,
-                "ptp": ptp_groups if ptp_syncs else {},
+                "ptp": ptp_groups,
                 "udp": {str(UDP_SYNC_PORT): sorted(udp_leaders)},
             }
         )
@@ -254,10 +248,8 @@ class SyncMonitor:
             ptp_domain = None
             if host in ptp_roles:
                 ptp_role, ptp_domain = ptp_roles[host]
-                if role == SYNC_ROLE_NONE and ptp_syncs:
+                if role == SYNC_ROLE_NONE:
                     role = ptp_role
-            if self._scripts.get(host, {}).get("role", "").lower() == SCRIPT_ROLE_STANDALONE:
-                role = SYNC_ROLE_NONE  # the script plays on its own, whatever PTP does
             leaders = conflicts.get(host, ())
             if role != SYNC_ROLE_LEADER:
                 leaders = ()  # conflicts are shown on the leaders
