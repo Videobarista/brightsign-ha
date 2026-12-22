@@ -8,3 +8,6 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    ignore:
+      # Follows the Home Assistant version of the pytest plugin, not its own releases
+      - dependency-name: "habluetooth"
