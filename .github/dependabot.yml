@@ -1,13 +1,19 @@
+# One pull request per group, once per quarter
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "quarterly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
-      interval: "monthly"
-    ignore:
-      # Follows the Home Assistant version of the pytest plugin, not its own releases
-      - dependency-name: "habluetooth"
+      interval: "quarterly"
+    groups:
+      python-tools:
+        patterns:
+          - "*"
