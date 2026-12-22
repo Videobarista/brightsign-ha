@@ -29,7 +29,7 @@
         },
         "data_description": {
           "host": "IP address or hostname of the BrightSign player.",
-          "password": "Leave empty to keep the current password. If that does not work either, the serial number (the factory default) is tried, and otherwise the player is used without the DWS."
+          "password": "The default password is the serial number: S/N on the sticker of the player, not the MAC address (that one starts with 90:AC:3F). Leave empty to keep the current password. If that does not work either, the serial number (the factory default) is tried, and otherwise the player is used without the DWS."
         }
       },
       "reauth_confirm": {
@@ -37,6 +37,9 @@
         "description": "The BrightSign player at {host} rejected the stored DWS password, or its HTTPS certificate changed (firmware update or factory reset). Enter the password to continue; the current certificate is then trusted. Leave it empty to continue with basic entities only.",
         "data": {
           "password": "DWS password (optional)"
+        },
+        "data_description": {
+          "password": "The default password is the serial number: S/N on the sticker of the player, not the MAC address (that one starts with 90:AC:3F). The user is always \"admin\"."
         }
       },
       "web_server": {
@@ -44,6 +47,9 @@
         "description": "{name} ({host}) now offers its web server and asks for a DWS password. Enter it to see all information of the player, or leave it empty to keep only its network details. The user is always \"admin\".",
         "data": {
           "password": "DWS password (optional)"
+        },
+        "data_description": {
+          "password": "The default password is the serial number: S/N on the sticker of the player, not the MAC address (that one starts with 90:AC:3F)."
         }
       },
       "password": {
@@ -53,7 +59,7 @@
           "password": "DWS password (optional)"
         },
         "data_description": {
-          "password": "The user is always \"admin\". Leave empty to add the player with basic entities (online, sync, UDP messages)."
+          "password": "The default password is the serial number: S/N on the sticker of the player, not the MAC address (that one starts with 90:AC:3F). The user is always \"admin\". Leave empty to add the player with basic entities (online, sync, UDP messages)."
         }
       }
     },
@@ -175,6 +181,14 @@
       },
       "ptp_domain": {
         "name": "PTP domain"
+      },
+      "ptp_role": {
+        "name": "PTP role",
+        "state": {
+          "master": "Master",
+          "follower": "Follower",
+          "none": "None"
+        }
       },
       "unit_name": {
         "name": "Unit name"

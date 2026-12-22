@@ -4,16 +4,19 @@ Combines the two passive listeners every few seconds:
 
 - roSyncManager traffic (sync.py): every sender is a sync leader; the domain in its
   messages is the sync group (not readable when the traffic is encrypted).
-- PTP traffic (ptp.py): the PTP master of a group is its leader, followers send delay
-  requests; the PTP domain is shared by all players of a group. Other devices can use PTP
-  too (for example audio networks), so only configured players are taken from it.
+- PTP traffic (ptp.py): the clock that players in a sync group share. Players with a PTP
+  domain elect a clock master among themselves, also when nothing plays in sync, and that
+  master need not be the sync leader. So the PTP role is reported on its own, and PTP only
+  tells who follows: a player in the PTP domain of an active roSyncManager leader. Other
+  devices can use PTP too (for example audio networks), so only configured players are
+  taken from it.
 - Ethernet sync scripts (sync.py): the master broadcasts short commands to UDP 11167 when
   its video (re)starts, and newer scripts a heartbeat every 10 seconds. Clients do not send
   anything themselves.
 - The script status some players keep in their registry (read by the coordinator):
   the role (master, client, standalone) and group of every script player, and on clients
   whether they hear a second master. That also shows followers, and conflicts with a master
-  Home Assistant itself cannot hear.
+  Home Assistant itself cannot hear. A standalone player follows nobody, whatever PTP does.
 
 Two leaders in the same group is a conflict: after it lasts 30 seconds it is shown on the
 players involved and as a repair issue, with the addresses of all leaders (also those
@@ -38,9 +41,13 @@ from homeassistant.helpers.event import async_track_time_interval
 from .api import is_local_address
 from .const import (
     DOMAIN,
+    PTP_ROLE_FOLLOWER,
+    PTP_ROLE_MASTER,
+    PTP_ROLE_NONE,
     SCRIPT_HEARTBEAT_SINCE,
     SCRIPT_ROLE_CLIENT,
     SCRIPT_ROLE_MASTER,
+    SCRIPT_ROLE_STANDALONE,
     SIGNAL_SYNC_ROLE,
     SYNC_CHECK_INTERVAL,
     SYNC_CONFLICT_CHECKS,
@@ -81,6 +88,7 @@ class SyncView:
     role: str = SYNC_ROLE_NONE
     sync_group: str | None = None  # roSyncManager domain (leaders, unencrypted traffic)
     ptp_domain: int | None = None
+    ptp_role: str = PTP_ROLE_NONE  # clock election, says nothing about sync
     conflict: bool = False
     other_leaders: tuple[str, ...] = ()
 
@@ -158,12 +166,12 @@ class SyncMonitor:
         return self._views.get(host, SyncView())
 
     def seen(self, host: str) -> bool:
-        """True once the player took part in a sync group (leader or follower)."""
+        """True once the player took part in a sync group or in PTP."""
         return host in self._seen
 
     @callback
     def async_on_first_seen(self, host: str, action: Callable[[], None]) -> None:
-        """Run ``action`` once, when the player first shows up in a sync group."""
+        """Run ``action`` once, when the player first shows up in a sync group or in PTP."""
         self._first_seen.setdefault(host, []).append(action)
 
     # ----- periodic check ------------------------------------------------------
@@ -182,21 +190,27 @@ class SyncMonitor:
                 if domain:
                     sync_groups.setdefault(domain, []).append(address)
 
-        # PTP: masters and followers among the configured players
+        # PTP: clock masters and followers among the configured players, and the PTP domains
+        # in which a presentation really syncs (those of the active roSyncManager leaders)
         ptp_roles: dict[str, tuple[str, int]] = {}
-        ptp_groups: dict[str, list[str]] = {}
+        ptp_masters: dict[int, list[str]] = {}
+        synced_domains: set[int] = set()
         for address, source in list(self._ptp.sources.items()):
-            if address not in self._players:
-                continue
             master = source.master_seen is not None and now - source.master_seen < SYNC_TIMEOUT
             follower = (
                 source.follower_seen is not None and now - source.follower_seen < SYNC_TIMEOUT
             )
+            if not (master or follower):
+                continue
+            if address in sync_active:
+                synced_domains.add(source.domain)
+            if address not in self._players:
+                continue
             if master:
-                ptp_roles[address] = (SYNC_ROLE_LEADER, source.domain)
-                ptp_groups.setdefault(str(source.domain), []).append(address)
-            elif follower:
-                ptp_roles[address] = (SYNC_ROLE_FOLLOWER, source.domain)
+                ptp_roles[address] = (PTP_ROLE_MASTER, source.domain)
+                ptp_masters.setdefault(source.domain, []).append(address)
+            else:
+                ptp_roles[address] = (PTP_ROLE_FOLLOWER, source.domain)
 
         # Ethernet sync scripts: every recent sender is a master. Masters that send a
         # heartbeat are forgotten after a minute, older ones after ten.
@@ -232,7 +246,11 @@ class SyncMonitor:
         conflicts = self._async_update_conflicts(
             {
                 "sync": sync_groups,
-                "ptp": ptp_groups,
+                "ptp": {
+                    str(domain): masters
+                    for domain, masters in ptp_masters.items()
+                    if domain in synced_domains  # two clocks only hurt when something syncs
+                },
                 "udp": {str(UDP_SYNC_PORT): sorted(udp_leaders)},
             }
         )
@@ -245,26 +263,29 @@ class SyncMonitor:
             role = SYNC_ROLE_LEADER if host in sync_active or udp_master else SYNC_ROLE_NONE
             if host in script_roles and host not in sync_active:
                 role = script_roles[host]
-            ptp_domain = None
-            if host in ptp_roles:
-                ptp_role, ptp_domain = ptp_roles[host]
-                if role == SYNC_ROLE_NONE:
-                    role = ptp_role
+            ptp_role, ptp_domain = ptp_roles.get(host, (PTP_ROLE_NONE, None))
+            standalone = (
+                self._scripts.get(host, {}).get("role", "").lower() == SCRIPT_ROLE_STANDALONE
+            )
+            if role == SYNC_ROLE_NONE and ptp_domain in synced_domains and not standalone:
+                role = SYNC_ROLE_FOLLOWER
             leaders = conflicts.get(host, ())
-            if role != SYNC_ROLE_LEADER:
-                leaders = ()  # conflicts are shown on the leaders
+            if role == SYNC_ROLE_NONE:
+                leaders = ()  # conflicts are shown on the players that really sync
             view = SyncView(
                 role=role,
                 sync_group=sync_active.get(host)
                 or script_group
                 or (udp_group if udp_master or host in script_roles else None),
                 ptp_domain=ptp_domain,
+                ptp_role=ptp_role,
                 conflict=bool(leaders),
                 other_leaders=tuple(address for address in leaders if address != host),
             )
             changed = view != self._views.get(host)
             self._views[host] = view
-            if role != SYNC_ROLE_NONE and host not in self._seen:
+            in_use = role != SYNC_ROLE_NONE or ptp_role != PTP_ROLE_NONE
+            if in_use and host not in self._seen:
                 self._seen.add(host)
                 for action in self._first_seen.pop(host, []):
                     action()

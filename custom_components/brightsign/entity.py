@@ -179,7 +179,7 @@ def async_add_when_in_sync_group(
     factory: Callable[[], list[Entity]],
     add: Callable[[list[Entity]], None],
 ) -> None:
-    """Sync role entities exist once the player took part in a sync group."""
+    """Sync role entities exist once the player took part in a sync group or in PTP."""
     if monitor.seen(host):
         add(factory())
     else:

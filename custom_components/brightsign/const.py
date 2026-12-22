@@ -35,8 +35,8 @@ MAX_SYNC_DATAGRAM = 2048  # larger datagrams are ignored
 SYNC_TIMEOUT = 10  # seconds without sync traffic before the group counts as stopped
 SIGNAL_SYNC = "brightsign_sync_{}"
 
-# PTP (IEEE 1588) clock synchronization of sync groups: leader = PTP master, followers send
-# delay requests. Listened to passively to tell leaders and followers apart.
+# PTP (IEEE 1588) clock synchronization: the elected clock master sends the time, the others
+# send delay requests. Listened to passively for the PTP domain and role of each player.
 PTP_GROUP = "224.0.1.129"
 PTP_PORTS = (319, 320)
 MAX_PTP_DATAGRAM = 512
@@ -51,6 +51,11 @@ SIGNAL_SYNC_ROLE = "brightsign_sync_role_{}"
 SYNC_ROLE_LEADER = "leader"
 SYNC_ROLE_FOLLOWER = "follower"
 SYNC_ROLE_NONE = "none"
+# Role in the PTP clock election. Not a sync role: players elect a clock master as soon as
+# they have a PTP domain, whether a presentation syncs or not.
+PTP_ROLE_MASTER = "master"
+PTP_ROLE_FOLLOWER = "follower"
+PTP_ROLE_NONE = "none"
 
 # HDMI-CEC payloads sent with the local DWS sendCecX endpoint (source 4 -> TV 0)
 CEC_DISPLAY_ON = "4004"  # Image View On

@@ -7,6 +7,9 @@ from unittest.mock import MagicMock
 
 from custom_components.brightsign.const import (
     DOMAIN,
+    PTP_ROLE_FOLLOWER,
+    PTP_ROLE_MASTER,
+    PTP_ROLE_NONE,
     SYNC_CONFLICT_CHECKS,
     SYNC_ROLE_FOLLOWER,
     SYNC_ROLE_LEADER,
@@ -44,8 +47,10 @@ async def test_roles_groups_and_conflict(hass: HomeAssistant) -> None:
     assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
     assert monitor.view(LEADER_A).sync_group == "1"
     assert monitor.view(LEADER_A).ptp_domain == 1
+    assert monitor.view(LEADER_A).ptp_role == PTP_ROLE_MASTER
     assert monitor.view(FOLLOWER).role == SYNC_ROLE_FOLLOWER
     assert monitor.view(FOLLOWER).ptp_domain == 1
+    assert monitor.view(FOLLOWER).ptp_role == PTP_ROLE_FOLLOWER
     assert not monitor.view(LEADER_A).conflict
     first_seen.assert_called_once()
     assert monitor.seen(FOLLOWER)
@@ -75,7 +80,98 @@ async def test_roles_groups_and_conflict(hass: HomeAssistant) -> None:
     ptp.sources.clear()
     monitor.async_check()
     assert monitor.view(LEADER_A).role == SYNC_ROLE_NONE
+    assert monitor.view(LEADER_A).ptp_role == PTP_ROLE_NONE
 
+    for stop in unregister:
+        stop()
+
+
+async def test_ptp_without_sync_gives_no_sync_role(hass: HomeAssistant) -> None:
+    """Players that play on their own still elect a clock master: PTP role, no sync role."""
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, UdpSyncListener(hass))
+    players = (LEADER_A, FOLLOWER, LEADER_B)
+    unregister = [monitor.async_register(host, f"Player {host}") for host in players]
+    first_seen = MagicMock()
+    monitor.async_on_first_seen(FOLLOWER, first_seen)
+    for _ in range(SYNC_CONFLICT_CHECKS + 1):
+        now = time.monotonic()
+        ptp.sources[LEADER_A] = PtpSource(domain=1, master_seen=now)
+        ptp.sources[LEADER_B] = PtpSource(domain=1, master_seen=now)
+        ptp.sources[FOLLOWER] = PtpSource(domain=1, follower_seen=now)
+        monitor.async_check()
+    for host in players:
+        assert monitor.view(host).role == SYNC_ROLE_NONE
+        assert monitor.view(host).sync_group is None
+        assert monitor.view(host).ptp_domain == 1
+        assert not monitor.view(host).conflict
+        assert monitor.seen(host)  # the entities stay, with "none"
+    assert monitor.view(LEADER_A).ptp_role == PTP_ROLE_MASTER
+    assert monitor.view(FOLLOWER).ptp_role == PTP_ROLE_FOLLOWER
+    first_seen.assert_called_once()
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, "sync_conflict_ptp_1") is None
+
+    # A presentation starts to sync in that PTP domain: now two clock masters do matter
+    for _ in range(SYNC_CONFLICT_CHECKS):
+        sync.sources[LEADER_A] = (time.monotonic(), "wall")
+        monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
+    assert monitor.view(LEADER_B).role == SYNC_ROLE_FOLLOWER
+    assert monitor.view(LEADER_A).conflict
+    assert issues.async_get_issue(DOMAIN, "sync_conflict_ptp_1") is not None
+
+    sync.sources.clear()
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_NONE
+    assert not monitor.view(LEADER_A).conflict
+    assert issues.async_get_issue(DOMAIN, "sync_conflict_ptp_1") is None
+    for stop in unregister:
+        stop()
+
+
+async def test_clock_master_can_be_a_sync_follower(hass: HomeAssistant) -> None:
+    """The clock election is separate from the presentation; other domains do not follow."""
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, UdpSyncListener(hass))
+    unregister = [monitor.async_register(host, host) for host in (LEADER_A, FOLLOWER, LEADER_B)]
+    now = time.monotonic()
+    sync.sources[LEADER_A] = (now, "wall")
+    ptp.sources[LEADER_A] = PtpSource(domain=1, follower_seen=now)
+    ptp.sources[FOLLOWER] = PtpSource(domain=1, master_seen=now)
+    ptp.sources[LEADER_B] = PtpSource(domain=2, master_seen=now)
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
+    assert monitor.view(LEADER_A).ptp_role == PTP_ROLE_FOLLOWER
+    assert monitor.view(FOLLOWER).role == SYNC_ROLE_FOLLOWER
+    assert monitor.view(FOLLOWER).ptp_role == PTP_ROLE_MASTER
+    assert monitor.view(LEADER_B).role == SYNC_ROLE_NONE  # another PTP domain
+    for stop in unregister:
+        stop()
+
+
+async def test_standalone_script_is_no_follower(hass: HomeAssistant) -> None:
+    """A standalone player in the PTP domain of a running sync group follows nobody."""
+    sync = SyncListener(hass)
+    ptp = PtpListener(hass)
+    monitor = SyncMonitor(hass, sync, ptp, UdpSyncListener(hass))
+    unregister = [monitor.async_register(host, host) for host in (LEADER_A, FOLLOWER)]
+    now = time.monotonic()
+    sync.sources[LEADER_A] = (now, "wall")
+    ptp.sources[LEADER_A] = PtpSource(domain=1, master_seen=now)
+    ptp.sources[FOLLOWER] = PtpSource(domain=1, follower_seen=now)
+    monitor.async_set_script_status(FOLLOWER, {"role": "standalone", "group": "-"})
+    monitor.async_check()
+    assert monitor.view(LEADER_A).role == SYNC_ROLE_LEADER
+    assert monitor.view(FOLLOWER).role == SYNC_ROLE_NONE
+    assert monitor.view(FOLLOWER).ptp_role == PTP_ROLE_FOLLOWER
+
+    # Real sync traffic wins from a status left over from an earlier script
+    sync.sources[FOLLOWER] = (time.monotonic(), "lobby")
+    monitor.async_check()
+    assert monitor.view(FOLLOWER).role == SYNC_ROLE_LEADER
     for stop in unregister:
         stop()
 
@@ -91,6 +187,7 @@ async def test_ptp_from_other_devices_is_ignored(hass: HomeAssistant) -> None:
     ptp.sources[LEADER_A] = PtpSource(domain=0, master_seen=now)
     ptp.sources["10.0.0.99"] = PtpSource(domain=0, master_seen=now)  # audio grandmaster
     for _ in range(SYNC_CONFLICT_CHECKS + 1):
+        sync.sources[LEADER_A] = (time.monotonic(), "1")
         ptp.sources[LEADER_A].master_seen = time.monotonic()
         ptp.sources["10.0.0.99"].master_seen = time.monotonic()
         monitor.async_check()

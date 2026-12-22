@@ -24,6 +24,7 @@ from custom_components.brightsign.const import (
     DOMAIN,
 )
 from custom_components.brightsign.diagnostics import async_get_config_entry_diagnostics
+from custom_components.brightsign.ptp import PtpSource
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
@@ -119,6 +120,17 @@ async def test_basic_player_and_sync_role(hass: HomeAssistant) -> None:
         assert hass.states.get(group).state == "UDP 11167"
         conflict = _entity_id(hass, "binary_sensor", "ABCD12345678_sync_conflict")
         assert hass.states.get(conflict).state == "off"
+        ptp_role = _entity_id(hass, "sensor", "ABCD12345678_ptp_role")
+        assert hass.states.get(ptp_role).state == "none"
+
+        # The presentation stops syncing; the player still takes part in PTP
+        runtime.udp_sync.sources.clear()
+        runtime.ptp.sources["10.0.0.5"] = PtpSource(domain=1, master_seen=time.monotonic())
+        runtime.monitor.async_check()
+        await hass.async_block_till_done()
+        assert hass.states.get(role).state == "none"
+        assert hass.states.get(group).state == "unknown"
+        assert hass.states.get(ptp_role).state == "master"
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

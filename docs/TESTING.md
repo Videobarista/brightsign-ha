@@ -76,7 +76,9 @@ the log shows which sources it receives: `Receiving BrightSign sync traffic from
 
 | Check | Expected |
 | --- | --- |
-| Sync role | Leader on the leader, Follower on followers (PTP), Leader on the master of Ethernet sync scripts |
+| Sync role | Leader on the leader, Follower on the players in its PTP domain, Leader on the master of Ethernet sync scripts |
+| PTP role | One Master per PTP domain, Follower on the others (the master need not be the sync leader) |
+| Players with a PTP domain that play on their own | Sync role None, Sync group unknown, no Sync conflict; PTP role still Master or Follower |
 | Sync group / PTP domain | The same domain on all players of one group |
 | Two leaders in one group (test by starting a second leader) | After 30 s *Sync conflict* on, and a repair message listing both |
 

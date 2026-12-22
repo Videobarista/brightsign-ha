@@ -1,9 +1,10 @@
 """Passive listener for the PTP (IEEE 1588) traffic of BrightSign sync groups.
 
-Players in a sync group share a PTP domain. The leader is the PTP master: it sends Sync,
-Follow_Up, Announce and Delay_Resp messages. Followers send Delay_Req messages. Listening
-to 224.0.1.129 (UDP 319 and 320) tells leaders and followers apart and shows their PTP
-domain. Nothing is ever sent.
+Players with the same PTP domain elect a clock master. The master sends Sync, Follow_Up,
+Announce and Delay_Resp messages, followers send Delay_Req messages. Listening to
+224.0.1.129 (UDP 319 and 320) tells them apart and shows their PTP domain. This is only
+about the clock: whether a presentation plays in sync is up to the sync monitor. Nothing is
+ever sent.
 
 Hardening: only PTP version 2 headers from local addresses, at most 512 bytes, at most
 256 sources, and no state is written per packet (the sync monitor reads the table every

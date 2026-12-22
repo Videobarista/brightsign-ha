@@ -34,7 +34,7 @@ The integration detects this per player:
 | **Info page** of the Diagnostic Web Server | Older BrightSignOS without the REST API | Name, model, serial number, OS version, video mode, uptime, PoE (read-only) |
 | **Presentation web server** (BrightAuthor Local Web Server) | Presentation with the Local Web Server on | Autorun version, a text entity per user variable (read and change), a button per UDP command of the presentation |
 | **UDP messages** from the presentation | Presentation sends UDP to Home Assistant | *UDP message* event entity, *Last UDP message* sensor, `brightsign_udp_message` event |
-| **Sync traffic** (passive) | Player is part of a sync group | Sync role (leader/follower), sync group, PTP domain, sync conflict; on the leader also sync running, sync item, item started, last item duration |
+| **Sync traffic** (passive) | Player is part of a sync group or has a PTP domain | Sync role (leader/follower), sync group, sync conflict, PTP domain, PTP role; on the leader also sync running, sync item, item started, last item duration |
 | **Script status** (registry) | Player with the REST API runs a script that publishes its status in the registry | Playback (state, volume, mute, video file), loops, master link, master conflict, network mode and script details — see [Script status](#script-status) |
 | **Network** | Always, also when the player offers nothing else | Online, IP address, serial number, host name, data source |
 
@@ -85,7 +85,8 @@ Players are found in two ways:
 **DWS password**: the user is always `admin`. The integration first tries the player without a
 password and then with its serial number, the factory default (taken from the DHCP host name,
 the presentation, the Info page or the HTTPS certificate). You are only asked for the password
-when that does not work. Leave it empty to add the player with the basic entities. You can add
+when that does not work: use the serial number (S/N on the sticker), not the MAC address that
+starts with `90:AC:3F`. Leave it empty to add the player with the basic entities. You can add
 or change the password later with **⋮ → Reconfigure** on the player (an empty password keeps
 the current one). If a stored password stops working, Home Assistant asks for the new one.
 
@@ -103,9 +104,10 @@ The integration listens to the sync traffic on the network and shows per player:
 
 | Entity | Meaning |
 |---|---|
-| **Sync role** | *Leader* or *Follower* (*None* while no sync traffic is seen) |
+| **Sync role** | *Leader* or *Follower* while a presentation plays in sync, otherwise *None* |
 | **Sync group** | The group the leader runs: the roSyncManager domain of a BrightAuthor sync presentation, or `UDP 11167` for Ethernet sync scripts |
 | **PTP domain** | The clock domain, shared by the leader and the followers of a group |
+| **PTP role** | *Master* or *Follower* of the shared clock. Players elect the master themselves, also when nothing plays in sync |
 | **Sync conflict** | On when a group has more than one leader; the attribute lists the other leaders |
 
 When a group has more than one leader for 30 seconds, a **repair message** lists all leaders,
@@ -114,13 +116,16 @@ also players that are not added to Home Assistant. It clears by itself.
 How roles are recognized:
 
 - **BrightAuthor sync presentations**: the leader sends roSyncManager messages
-  (`224.0.126.10`, UDP 1539). Followers are recognized by their PTP clock requests
+  (`224.0.126.10`, UDP 1539). Players in the PTP domain of an active leader are its followers
   (`224.0.1.129`, UDP 319/320).
 - **Ethernet sync scripts** (for example based on Zach Poff's scripts): the master broadcasts
   short commands on UDP 11167 when its video starts. Clients do not send anything, so only the
   master is shown.
 - BrightSignOS 8 and newer encrypt sync messages by default: the leader and its group are
   still shown, the sync item is not.
+- **PTP alone is not sync**: players with a PTP domain keep their clocks together, even when
+  each one plays its own video. That shows in *PTP role*, never in *Sync role* or *Sync
+  conflict*.
 
 ## Script status
 
@@ -141,6 +146,7 @@ most once a minute and creates entities only for the keys the player reports:
 The script status also improves the sync monitoring:
 
 - Followers (`role` is `client`) show up in *Sync role*, with `group` as *Sync group*.
+- A player that reports `standalone` is not taken for a follower because of its PTP domain.
 - A follower that hears a second leader raises *Sync conflict* and the repair message, also
   when Home Assistant cannot hear that leader itself (for example on another network segment).
 - Leaders that send a heartbeat (`hbt` to UDP 11167 every 10 seconds) are noticed within a
@@ -203,8 +209,11 @@ BrightAuthor:connected presentation that works with Home Assistant.
 - **Screenshots**: each screenshot is briefly written to the player's SD card and removed
   afterwards when the player allows it; otherwise the player keeps its own number of
   snapshots.
-- **Followers** are only shown when Home Assistant may listen on UDP ports 319/320 (not the
-  case with another PTP service on the host, or without root rights).
+- **Followers** and the PTP role are only shown when Home Assistant may listen on UDP ports
+  319/320 (not the case with another PTP service on the host, or without root rights).
+- **A player that plays on its own in the PTP domain of a running sync group** shows as a
+  follower, unless its script reports `standalone`. Give a sync group its own PTP domain to
+  avoid this.
 
 ## Troubleshooting
 

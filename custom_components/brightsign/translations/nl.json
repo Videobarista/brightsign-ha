@@ -29,7 +29,7 @@
         },
         "data_description": {
           "host": "IP-adres of hostnaam van de BrightSign-speler.",
-          "password": "Laat leeg om het huidige wachtwoord te houden. Werkt dat ook niet, dan wordt het serienummer (het fabriekswachtwoord) geprobeerd, en anders wordt de speler zonder DWS gebruikt."
+          "password": "Het standaardwachtwoord is het serienummer: S/N op de sticker van de speler, niet het MAC-adres (dat begint met 90:AC:3F). Laat leeg om het huidige wachtwoord te houden. Werkt dat ook niet, dan wordt het serienummer (het fabriekswachtwoord) geprobeerd, en anders wordt de speler zonder DWS gebruikt."
         }
       },
       "reauth_confirm": {
@@ -37,6 +37,9 @@
         "description": "De BrightSign-speler op {host} weigerde het opgeslagen DWS-wachtwoord, of het HTTPS-certificaat is veranderd (firmware-update of fabrieksreset). Vul het wachtwoord in om verder te gaan; het huidige certificaat wordt dan vertrouwd. Laat leeg om alleen met de basis-entiteiten verder te gaan.",
         "data": {
           "password": "DWS-wachtwoord (optioneel)"
+        },
+        "data_description": {
+          "password": "Het standaardwachtwoord is het serienummer: S/N op de sticker van de speler, niet het MAC-adres (dat begint met 90:AC:3F). De gebruiker is altijd \"admin\"."
         }
       },
       "web_server": {
@@ -44,6 +47,9 @@
         "description": "{name} ({host}) biedt nu zijn webserver aan en vraagt om een DWS-wachtwoord. Vul het in om alle informatie van de speler te zien, of laat het leeg om alleen de netwerkgegevens te houden. De gebruiker is altijd \"admin\".",
         "data": {
           "password": "DWS-wachtwoord (optioneel)"
+        },
+        "data_description": {
+          "password": "Het standaardwachtwoord is het serienummer: S/N op de sticker van de speler, niet het MAC-adres (dat begint met 90:AC:3F)."
         }
       },
       "password": {
@@ -53,7 +59,7 @@
           "password": "DWS-wachtwoord (optioneel)"
         },
         "data_description": {
-          "password": "De gebruiker is altijd \"admin\". Laat leeg om de speler met basis-entiteiten toe te voegen (online, sync, UDP-berichten)."
+          "password": "Het standaardwachtwoord is het serienummer: S/N op de sticker van de speler, niet het MAC-adres (dat begint met 90:AC:3F). De gebruiker is altijd \"admin\". Laat leeg om de speler met basis-entiteiten toe te voegen (online, sync, UDP-berichten)."
         }
       }
     },
@@ -175,6 +181,14 @@
       },
       "ptp_domain": {
         "name": "PTP-domein"
+      },
+      "ptp_role": {
+        "name": "PTP-rol",
+        "state": {
+          "master": "Master",
+          "follower": "Volger",
+          "none": "Geen"
+        }
       },
       "unit_name": {
         "name": "Naam speler"

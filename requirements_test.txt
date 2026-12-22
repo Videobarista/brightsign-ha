@@ -1,3 +1,6 @@
 # Installs Home Assistant and the matching pytest plugins.
 # Pinned for reproducible runs; Dependabot keeps it up to date.
 pytest-homeassistant-custom-component==0.13.373
+# The version this Home Assistant release uses; newer ones break the pytest plugin above.
+# Change it together with that plugin (see homeassistant/package_constraints.txt).
+habluetooth==7.1.2

@@ -24,6 +24,9 @@ from .const import (
     CONF_HOSTNAME,
     CONF_SERIAL,
     DOMAIN,
+    PTP_ROLE_FOLLOWER,
+    PTP_ROLE_MASTER,
+    PTP_ROLE_NONE,
     SCRIPT_ROLE_CLIENT,
     SCRIPT_ROLE_MASTER,
     SCRIPT_ROLE_STANDALONE,
@@ -199,6 +202,7 @@ async def async_setup_entry(
             SyncRoleSensor(coordinator, monitor),
             SyncGroupSensor(coordinator, monitor),
             PtpDomainSensor(coordinator, monitor),
+            PtpRoleSensor(coordinator, monitor),
         ],
         async_add_entities,
     )
@@ -432,7 +436,7 @@ class HostNameSensor(BrightSignEntity, SensorEntity):
 
 
 class SyncRoleSensor(BrightSignSyncRoleEntity, SensorEntity):
-    """Leader or follower in a sync group (none while no sync traffic is seen)."""
+    """Leader or follower in a sync group (none while no presentation syncs)."""
 
     _attr_translation_key = "sync_role"
     _attr_device_class = SensorDeviceClass.ENUM
@@ -460,7 +464,7 @@ class SyncGroupSensor(BrightSignSyncRoleEntity, SensorEntity):
 
 
 class PtpDomainSensor(BrightSignSyncRoleEntity, SensorEntity):
-    """PTP domain of the sync group (shared by its leader and followers)."""
+    """PTP domain of the player: the clock it shares with the players in that domain."""
 
     _attr_translation_key = "ptp_domain"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -471,6 +475,22 @@ class PtpDomainSensor(BrightSignSyncRoleEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         return self.sync_view.ptp_domain
+
+
+class PtpRoleSensor(BrightSignSyncRoleEntity, SensorEntity):
+    """Clock master or follower in the PTP domain (elected by the players, not a sync role)."""
+
+    _attr_translation_key = "ptp_role"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [PTP_ROLE_MASTER, PTP_ROLE_FOLLOWER, PTP_ROLE_NONE]
+
+    def __init__(self, coordinator: BrightSignCoordinator, monitor: SyncMonitor) -> None:
+        super().__init__(coordinator, monitor, "ptp_role")
+
+    @property
+    def native_value(self) -> str:
+        return self.sync_view.ptp_role
 
 
 class SyncItemSensor(BrightSignSyncEntity, SensorEntity):
