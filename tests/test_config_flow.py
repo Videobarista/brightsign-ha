@@ -6,7 +6,7 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.brightsign.api import ProbeResult
 from custom_components.brightsign.config_flow import serial_from_hostname
