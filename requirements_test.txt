@@ -2,6 +2,6 @@
 # the same version (Dependabot updates them in one pull request). The bluetooth extra pins
 # the Bluetooth libraries to that release: the test fixtures always patch them, also for
 # integrations without Bluetooth.
-homeassistant==2026.12.3
-pytest-homeassistant[bluetooth]==2026.12.3
+homeassistant==2026.12.4
+pytest-homeassistant[bluetooth]==2026.12.4
 pytest-cov==7.1.0
